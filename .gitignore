@@ -1,0 +1,27 @@
+# Factory runtime (session claims, mutation locks, active-delivery pointer) — never committed
+.factory/
+# Atomic-write temp files left by an interrupted write
+*.tmp.[0-9]*
+
+# Local Claude Code settings (personal; may hold machine-specific sandbox config)
+.claude/settings.local.json
+
+# Secrets must never enter the repo
+.env
+.env.*
+*.p12
+*.mobileprovision
+*.pem
+*.key
+
+# macOS
+.DS_Store
+
+# Xcode / SwiftPM (Phase 5+)
+DerivedData/
+build/
+.build/
+.swiftpm/
+*.xcuserstate
+xcuserdata/
+*.xcresult
