@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# Aggregate factory events into delivery metrics. Read-only.
+# Usage: factory/bin/metrics [-i <issue>] [--format text|json|markdown] [events.jsonl ...]
+# Default input: every docs/delivery/*/events.jsonl in the current checkout.
+# Corrupt / partial lines (e.g. from an interrupted append) are skipped and counted.
+# Token/cost figures come only from usage events whose `source` is listed in
+# policy.metrics.verified_usage_sources; otherwise they are reported "unavailable".
+set -euo pipefail
+. "$(cd "$(dirname "$0")/../lib" && pwd -P)/common.sh"
+
+issue="" format=text files=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -i) issue="$2"; shift 2 ;;
+    --format) format="$2"; shift 2 ;;
+    -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
+    *) files+=("$1"); shift ;;
+  esac
+done
+
+if [ "${#files[@]}" -eq 0 ]; then
+  root="$(fx_delivery_root)"
+  for f in "$root"/*/events.jsonl; do [ -f "$f" ] && files+=("$f"); done
+fi
+[ "${#files[@]}" -gt 0 ] || { echo "no events found" >&2; exit 0; }
+
+verified="$("$JQ" -c '.metrics.verified_usage_sources // []' "$FX_POLICY")"
+
+report="$(cat "${files[@]}" | "$JQ" -R 'fromjson? // {"__corrupt": true}' | "$JQ" -s \
+  --argjson verified "$verified" --argjson now "$(fx_now_epoch)" --arg issue "$issue" '
+  def epoch: fromdateiso8601;
+  def median: sort | if length == 0 then null
+      elif length % 2 == 1 then .[length / 2 | floor]
+      else (.[length / 2 - 1] + .[length / 2]) / 2 end;
+  def count(f): map(select(f)) | length;
+  def sumk(k): map(.[k] // 0) | add // 0;
+
+  (map(select(.__corrupt)) | length) as $corrupt
+  | map(select(.__corrupt | not))
+  | (if $issue != "" then map(select((.issue | tostring) == $issue)) else . end)
+  | group_by(.issue)
+  | map(
+      . as $ev
+      | ($ev | map(select(.type == "issue_started")) | first) as $start
+      | ($ev | map(select(.type == "status_changed" and (.to == "done" or .to == "cancelled"))) | last) as $end
+      | {
+          issue: $ev[0].issue,
+          started_at: ($start.ts // null),
+          finished: ($end != null),
+          cycle_seconds: (if $start then ((if $end then ($end.ts | epoch) else $now end) - ($start.ts | epoch)) else null end),
+          stages_completed: ([$ev[] | select(.type == "stage_completed" or .type == "checkpoint_recovered") | .stage] | unique | length),
+          stage_seconds: ([$ev[] | select(.type == "stage_completed")]
+                          | group_by(.stage) | map({key: .[0].stage, value: ((map(.duration_ms) | add) / 1000)}) | from_entries),
+          stage_restarts: ($ev | count(.type == "stage_interrupted")),
+          invalidations: ($ev | count(.type == "stage_invalidated")),
+          fix_iterations: ([$ev[] | select(.type == "budget_consumed")]
+                          | group_by(.budget) | map({key: .[0].budget, value: length}) | from_entries),
+          budgets_exhausted: ($ev | count(.type == "budget_exhausted")),
+          qa_findings: ([$ev[] | select(.type == "findings" and .source == "qa")]
+                        | {rounds: length, blocker: sumk("blocker"), major: sumk("major"), minor: sumk("minor")}),
+          review_findings: ([$ev[] | select(.type == "findings" and .source == "review")]
+                        | {rounds: length, blocker: sumk("blocker"), major: sumk("major"), minor: sumk("minor")}),
+          human_interventions: {
+            checkpoints: ($ev | count(.type == "human_intervention_requested" and .kind == "checkpoint")),
+            escalations: ($ev | count(.type == "human_intervention_requested" and .kind == "escalation")),
+            merge_flags: ($ev | count(.type == "human_intervention_requested" and .kind == "flag")),
+            permission_prompts: ($ev | count(.type == "permission_prompt")),
+            budget_grants: ($ev | count(.type == "budget_granted")),
+            wait_seconds: (([$ev[] | select(.type == "human_intervention_resolved") | .duration_ms] | add // 0) / 1000)
+          },
+          subagents: ([$ev[] | select(.type == "subagent_completed")]
+                      | {runs: length, seconds: ((map(.duration_ms // 0) | add // 0) / 1000)}),
+          gates: ([$ev[] | select(.type == "gate_result")]
+                  | {passed: count(.passed == true), failed: count(.passed == false)}),
+          ci: ([$ev[] | select(.type == "ci_result")]
+               | {success: count(.conclusion == "success"), failure: count(.conclusion != "success")}),
+          usage: ([$ev[] | select(.type == "usage" and ((.source // "") as $s | $verified | index($s)))]
+                  | if length == 0 then "unavailable"
+                    else {input_tokens: sumk("input_tokens"), output_tokens: sumk("output_tokens"), cost_usd: sumk("cost_usd")} end)
+        })
+  | {
+      issues: .,
+      summary: {
+        issue_count: length,
+        finished: count(.finished),
+        median_cycle_seconds: (map(select(.finished) | .cycle_seconds) | median),
+        total_fix_iterations: (map(.fix_iterations | to_entries | map(.value) | add // 0) | add // 0),
+        total_human_interventions: (map(.human_interventions | .checkpoints + .escalations + .permission_prompts + .budget_grants) | add // 0),
+        total_qa_findings: (map(.qa_findings | .blocker + .major + .minor) | add // 0),
+        total_review_findings: (map(.review_findings | .blocker + .major + .minor) | add // 0),
+        usage: (if (map(select(.usage != "unavailable")) | length) == 0 then "unavailable" else "partial: see per-issue" end)
+      },
+      corrupt_lines: $corrupt
+    }')"
+
+case "$format" in
+  json) printf '%s\n' "$report" ;;
+  markdown)
+    "$JQ" -r '
+      .issues[] |
+      "| Metric | Value |", "|---|---|",
+      "| Issue | #\(.issue) |",
+      "| Cycle time | \(if .cycle_seconds then "\((.cycle_seconds / 60) | floor) min" else "n/a" end)\(if .finished then "" else " (in progress)" end) |",
+      "| Stages completed | \(.stages_completed) |",
+      "| Fix iterations | \(.fix_iterations | to_entries | map("\(.key)=\(.value)") | join(", ") | if . == "" then "0" else . end) |",
+      "| QA findings (B/M/m) | \(.qa_findings.blocker)/\(.qa_findings.major)/\(.qa_findings.minor) over \(.qa_findings.rounds) round(s) |",
+      "| Review findings (B/M/m) | \(.review_findings.blocker)/\(.review_findings.major)/\(.review_findings.minor) over \(.review_findings.rounds) round(s) |",
+      "| Human interventions | checkpoints \(.human_interventions.checkpoints), escalations \(.human_interventions.escalations), permission prompts \(.human_interventions.permission_prompts), merge flags \(.human_interventions.merge_flags) |",
+      "| Invalidated checkpoints | \(.invalidations) |",
+      "| Tokens / cost | \(if .usage == "unavailable" then "unavailable (no verified source)" else "\(.usage.input_tokens) in / \(.usage.output_tokens) out, $\(.usage.cost_usd)" end) |"
+    ' <<<"$report" ;;
+  text)
+    "$JQ" -r '
+      (.issues[] |
+        "#\(.issue): cycle=\(if .cycle_seconds then "\(.cycle_seconds)s" else "n/a" end)\(if .finished then "" else " (open)" end) stages=\(.stages_completed) fixes=\(.fix_iterations | tostring) qa=\(.qa_findings | tostring) review=\(.review_findings | tostring) human=\(.human_interventions | tostring) usage=\(.usage | tostring)"),
+      "summary: \(.summary | tostring)",
+      (if .corrupt_lines > 0 then "warning: \(.corrupt_lines) corrupt event line(s) skipped" else empty end)
+    ' <<<"$report" ;;
+  *) fx_die "unknown format: $format" "$FX_E_USAGE" ;;
+esac

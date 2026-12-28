@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Create/refresh the factory labels from .github/labels.json via the scoped wrapper.
+# Idempotent (`gh label create --force`). Usage: factory/bin/sync-labels
+set -euo pipefail
+. "$(cd "$(dirname "$0")/../lib" && pwd -P)/common.sh"
+cd "$(fx_repo_root)"
+"$JQ" -c '.[]' .github/labels.json | while IFS= read -r l; do
+  "$FACTORY_DIR/bin/gh" label create "$("$JQ" -r .name <<<"$l")" \
+    --color "$("$JQ" -r .color <<<"$l")" --description "$("$JQ" -r .description <<<"$l")" --force
+done

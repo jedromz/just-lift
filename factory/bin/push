@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# factory/bin/push — the only way factory agents push.
+#   * feature branches only (policy.github.branch_prefixes); never main/master
+#   * never forces (no '+' refspec, no --force*)
+#   * origin must be an https://github.com URL (SSH would use the maintainer's keys)
+#   * credentials come ONLY from the scoped PAT; all configured git credential
+#     helpers are reset for this invocation, so keychain/gh helpers are not used
+# Usage: factory/bin/push [<branch>]     (default: current branch)
+set -euo pipefail
+. "$(cd "$(dirname "$0")/../lib" && pwd -P)/common.sh"
+. "$FX_LIB_DIR/token.sh"
+cd "$(fx_repo_root)"
+
+[ $# -le 1 ] || fx_die "usage: factory/bin/push [<branch>] (no other options are accepted)" "$FX_E_USAGE"
+branch="${1:-$(git symbolic-ref --short -q HEAD || true)}"
+[ -n "$branch" ] || fx_die "detached HEAD; name the branch" "$FX_E_USAGE"
+case "$branch" in
+  main|master|HEAD|-*|*:*|+*|*..*) fx_die "refusing to push '$branch'" "$FX_E_INVALID" ;;
+esac
+ok=0
+for p in $(fx_policy '.github.branch_prefixes[]'); do case "$branch" in "$p"?*) ok=1 ;; esac; done
+[ "$ok" = 1 ] || fx_die "branch '$branch' lacks an allowed prefix ($(fx_policy '.github.branch_prefixes | join(" ")'))" "$FX_E_INVALID"
+git rev-parse --verify -q "refs/heads/$branch" >/dev/null || fx_die "no local branch $branch" "$FX_E_USAGE"
+
+url="$(git config --get remote.origin.url || true)"
+pushurl="$(git config --get remote.origin.pushurl || true)"
+printf '%s' "$url" | grep -Eq '^https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+(\.git)?$' \
+  || fx_die "origin must be https://github.com/<owner>/<repo> (got '${url:-none}')" "$FX_E_INVALID"
+[ -z "$pushurl" ] || [ "$pushurl" = "$url" ] || fx_die "remote.origin.pushurl overrides origin; refusing" "$FX_E_INVALID"
+
+tok="$(fx_factory_token)" || fx_die "scoped factory token unavailable — see factory/docs/github-setup.md (no fallback to personal credentials)" 77
+
+GIT_BIN="${FACTORY_GIT_BIN:-git}"
+# shellcheck disable=SC2016  # $FACTORY_PUSH_TOKEN is expanded by the helper shell, not here
+FACTORY_PUSH_TOKEN="$tok" GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/usr/bin/false SSH_ASKPASS=/usr/bin/false \
+  "$GIT_BIN" \
+  -c credential.helper= \
+  -c credential.https://github.com.helper= \
+  -c 'credential.helper=!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=$FACTORY_PUSH_TOKEN"; }; f' \
+  -c core.askPass=/usr/bin/false \
+  push origin "refs/heads/$branch:refs/heads/$branch"

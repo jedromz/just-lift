@@ -1,0 +1,90 @@
+{
+  "schema": 1,
+  "delivery_root": "docs/delivery",
+
+  "stages": [
+    { "id": "analysis",       "role": "product-analyst",    "after": [],
+      "artifact": "01-requirements.md", "inputs": { "stages": [], "code": false },
+      "required_front_matter": ["open_business_questions"],
+      "await_human_when": [ { "key": "open_business_questions", "op": "gt0", "checkpoint": "H1" } ] },
+    { "id": "architecture",   "role": "software-architect", "after": ["analysis"],
+      "artifact": "02-architecture.md", "inputs": { "stages": ["analysis"], "code": false },
+      "required_front_matter": ["impact"],
+      "await_human_when": [ { "key": "impact", "op": "eq", "value": "high", "checkpoint": "H2" } ] },
+    { "id": "ux",             "role": "ux-designer",        "after": ["analysis"],
+      "artifact": "02-ux.md", "inputs": { "stages": ["analysis"], "code": false },
+      "skip_unless_stack": "has_ui" },
+    { "id": "implementation", "role": "developer",          "after": ["architecture", "ux"],
+      "artifact": "03-implementation.md", "inputs": { "stages": ["analysis", "architecture", "ux"], "code": false } },
+    { "id": "qa",             "role": "qa-engineer",        "after": ["implementation"],
+      "artifact": "04-qa-r{attempt}.md", "inputs": { "stages": ["analysis"], "code": true },
+      "required_front_matter": ["verdict", "findings_blocker", "findings_major", "findings_minor"],
+      "findings": "qa" },
+    { "id": "review",         "role": "code-reviewer",      "after": ["qa"],
+      "artifact": "05-review-r{attempt}.md", "inputs": { "stages": ["analysis", "architecture", "qa"], "code": true },
+      "required_front_matter": ["verdict", "findings_blocker", "findings_major", "findings_minor", "impact_classification_agrees"],
+      "findings": "review",
+      "await_human_when": [ { "key": "impact_classification_agrees", "op": "eq", "value": "no", "checkpoint": "H2" } ] },
+    { "id": "pr",             "role": "orchestrator",       "after": ["review"],
+      "artifact": null, "inputs": { "stages": [], "code": true } },
+    { "id": "ci",             "role": "orchestrator",       "after": ["pr"],
+      "artifact": null, "inputs": { "stages": [], "code": true } }
+  ],
+
+  "budgets": {
+    "impl_gate_runs":        { "max": 5, "scope": "per developer invocation; enforced by the developer agent + SubagentStop gate" },
+    "developer_invocations": { "max": 8 },
+    "qa_rounds":             { "max": 2 },
+    "review_rounds":         { "max": 3 },
+    "ci_fixes":              { "max": 3 },
+    "ci_flaky_reruns":       { "max": 1 },
+    "challenge_bounces":     { "max": 1 }
+  },
+
+  "human_checkpoints": {
+    "H1": "Business requirements: issue acceptance (label factory:ready) and business-behaviour ambiguity",
+    "H2": "High-impact architecture: module/boundary change, shipped-data schema migration, ADR reversal, platform/min-OS change, new cross-cutting pattern",
+    "H3": "Security-sensitive change: protected paths, entitlements, privacy keys, import/export surfaces, tokens/secrets",
+    "H4": "New external dependency",
+    "H5": "Final merge (always human)",
+    "ESC": "Escalation: retry budget exhausted or unrecoverable failure"
+  },
+  "blocking_checkpoints": ["H1", "H2", "ESC"],
+  "flag_only_checkpoints": { "H3": "factory:security-review", "H4": "factory:new-dependency" },
+
+  "protected_paths": [".claude/*", "factory/*", ".github/*", "scripts/*", "CLAUDE.md"],
+  "never_write_paths": [".git/*", "*.env", "*.env.*", "*.p12", "*.mobileprovision", "*.pem", "*.key"],
+  "state_files": ["docs/delivery/*/state.json", "docs/delivery/*/events.jsonl"],
+
+  "roles": {
+    "product-analyst":    { "write": ["@delivery/01-requirements.md", "docs/product/*"] },
+    "software-architect": { "write": ["@delivery/02-architecture.md", "docs/adr/*", "docs/architecture.md", "@module_manifests"] },
+    "ux-designer":        { "write": ["@delivery/02-ux.md", "docs/design-system.md", "@design_system_paths"] },
+    "developer":          { "write": ["@source_paths", "@test_paths", "@delivery/03-implementation.md"] },
+    "qa-engineer":        { "write": ["@test_paths", "@delivery/04-qa-r*.md"] },
+    "code-reviewer":      { "write": ["@delivery/05-review-r*.md"] },
+    "devops-engineer":    { "write": ["scripts/*", ".github/*", "@build_config_paths"] }
+  },
+  "gate_on_stop_roles": ["developer"],
+
+  "session_lock_ttl_seconds": 7200,
+
+  "metrics": {
+    "verified_usage_sources": [],
+    "note": "Token/cost usage is reported only from sources listed here after Phase 3 verification. Empty = 'unavailable'."
+  },
+
+  "github": {
+    "token_env": "FACTORY_GH_TOKEN",
+    "keychain_service": "just-lift-factory-gh",
+    "branch_prefixes": ["feat/", "fix/", "chore/", "docs/", "factory/"],
+    "gh_allowed": [
+      "issue view", "issue list", "issue create", "issue comment", "issue edit",
+      "pr view", "pr list", "pr create", "pr comment", "pr checks", "pr diff", "pr edit", "pr ready",
+      "run view", "run list", "run watch", "run rerun",
+      "label list", "label create",
+      "repo view",
+      "api"
+    ]
+  }
+}

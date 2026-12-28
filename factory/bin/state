@@ -1,0 +1,571 @@
+#!/usr/bin/env bash
+# factory/bin/state — the ONLY writer of docs/delivery/<issue>-<slug>/state.json.
+#
+# Every mutation: owner check -> mutation lock -> validate transition ->
+# atomic write -> append events -> checkpoint commit (delivery dir + the stage
+# role's paths). Committed state is the source of truth; `reconcile` repairs a
+# crash between write and commit.
+#
+# Usage: factory/bin/state [-i <issue>] [--owner <id>] <command> [args]
+#   init <issue> <slug> [--branch <b>]        create state + claim session
+#   claim [--steal] | release                 session ownership (one orchestrator per issue)
+#   show [--json] | get <jq-expr> | next [--all] | dir
+#   start <stage> | complete <stage> | fail <stage> --reason R | skip <stage> --reason R
+#   invalidate <stage> --reason R
+#   reconcile                                 crash recovery + downstream invalidation
+#   budget consume <name> [--reason R] | budget grant <name> <n> --reason R | budget show
+#   await --checkpoint <H1|H2|ESC> --reason R | flag --checkpoint <H3|H4> --reason R
+#   resolve --resolution <approved|answered|rejected> [--note N]
+#   set-status <pr_open|in_progress|done|cancelled> [--reason R]
+# Owner: --owner or FACTORY_OWNER. Exit codes: 0 ok, 3 budget exhausted,
+# 64 usage, 65 invalid transition, 66 secret detected, 75 locked.
+set -euo pipefail
+. "$(cd "$(dirname "$0")/../lib" && pwd -P)/common.sh"
+. "$FX_LIB_DIR/events.sh"
+
+ISSUE="" OWNER="${FACTORY_OWNER:-}"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -i) ISSUE="$2"; shift 2 ;;
+    --owner) OWNER="$2"; shift 2 ;;
+    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
+    *) break ;;
+  esac
+done
+[ $# -ge 1 ] || fx_die "missing command (see --help)" "$FX_E_USAGE"
+CMD="$1"; shift
+
+REPO="$(fx_repo_root)"
+cd "$REPO"
+
+# --- helpers -----------------------------------------------------------------
+
+opt() { # name default args... -> value of --name in args
+  local name="$1" def="$2"; shift 2
+  while [ $# -gt 0 ]; do
+    if [ "$1" = "--$name" ]; then echo "${2:-}"; return; fi
+    shift
+  done
+  echo "$def"
+}
+
+has_flag() { local f="$1"; shift; for a in "$@"; do [ "$a" = "$f" ] && return 0; done; return 1; }
+
+rel() { echo "${1#"$REPO"/}"; }
+
+load_dir() {
+  S_DIR="$(fx_resolve_dir "$ISSUE")"
+  S_FILE="$S_DIR/state.json"
+  [ -f "$S_FILE" ] || fx_die "no state.json in $(rel "$S_DIR")" "$FX_E_USAGE"
+  S_ISSUE="$("$JQ" -r .issue "$S_FILE")"
+}
+
+st() { "$JQ" "$@" "$S_FILE"; }
+
+# Validated atomic write of new state (JSON on stdin).
+st_write() {
+  local new
+  new="$(cat)"
+  printf '%s' "$new" | "$JQ" -e '
+    .schema == 1
+    and (.status | IN("in_progress","awaiting_human","escalated","pr_open","done","cancelled"))
+    and ([.stages[].status] | all(IN("pending","running","done","failed","skipped","invalidated","interrupted")))
+    and ([.budgets[] | (.used >= 0 and .max >= 0)] | all)' >/dev/null \
+    || fx_die "internal: refusing to write invalid state" "$FX_E_INVALID"
+  printf '%s\n' "$new" | "$JQ" --arg now "$(fx_now_iso)" '.updated_at = $now' | fx_atomic_write "$S_FILE" --json
+}
+
+ev() { fx_emit_event "$S_DIR" "$@"; }
+
+lock_file() { echo "$REPO/.factory/locks/$1.json"; }
+mutex_dir() { mkdir -p "$REPO/.factory/locks"; echo "$REPO/.factory/locks/$1.mutex"; }
+
+require_owner() {
+  [ -n "$OWNER" ] || fx_die "owner required (--owner or FACTORY_OWNER)" "$FX_E_USAGE"
+  local lf holder hb now ttl
+  lf="$(lock_file "$S_ISSUE")"
+  [ -f "$lf" ] || fx_die "issue #$S_ISSUE is not claimed; run: state -i $S_ISSUE --owner <id> claim" "$FX_E_LOCKED"
+  holder="$("$JQ" -r .owner "$lf")"; hb="$("$JQ" -r .heartbeat "$lf")"
+  now="$(fx_now_epoch)"; ttl="$(fx_policy .session_lock_ttl_seconds)"
+  if [ "$holder" != "$OWNER" ]; then
+    if [ $((now - hb)) -gt "$ttl" ]; then
+      fx_die "issue #$S_ISSUE claimed by '$holder' (stale); take over with: claim --steal" "$FX_E_LOCKED"
+    fi
+    fx_die "issue #$S_ISSUE is driven by another orchestrator ('$holder')" "$FX_E_LOCKED"
+  fi
+  "$JQ" -n --arg o "$OWNER" --argjson hb "$now" '{owner:$o, heartbeat:$hb}' | fx_atomic_write "$lf" --json
+}
+
+mutation_begin() { # common prologue for mutating commands
+  load_dir
+  require_owner
+  fx_lock_acquire "$(mutex_dir "$S_ISSUE")"
+}
+
+stage_def() { fx_policy ".stages[] | select(.id == \"$1\")"; }
+
+require_stage() {
+  [ -n "$(stage_def "$1")" ] || fx_die "unknown stage: $1" "$FX_E_USAGE"
+}
+
+# Paths (git pathspecs) a stage's role may write — committed at checkpoint.
+role_pathspecs() { # stage
+  local role g tok
+  role="$(fx_policy ".stages[] | select(.id==\"$1\") | .role")"
+  fx_policy ".roles[\"$role\"].write // [] | .[]" | while IFS= read -r g; do
+    case "$g" in
+      @delivery/*) ;; # delivery dir is always committed
+      @*) tok="${g#@}"; fx_stack ".${tok} // [] | .[]" ;;
+      *) echo "$g" ;;
+    esac
+  done | sed -E 's/\*+/**/g; s/^/:(glob)/'
+}
+
+commit_checkpoint() { # message stage-or-empty
+  local msg="$1" stage="${2:-}" specs=() files=() f s
+  specs+=("$(rel "$S_DIR")")
+  for st_ in $stage; do
+    while IFS= read -r s; do [ -n "$s" ] && specs+=("$s"); done < <(role_pathspecs "$st_")
+  done
+  for s in "${specs[@]}"; do git add -A -- "$s" 2>/dev/null || true; done
+  # Never commit atomic-write temp files left behind by a crash.
+  git diff --cached --name-only -- "${specs[@]}" 2>/dev/null | { grep -E "\.tmp\.[0-9]+$" || true; } \
+    | while IFS= read -r f; do git rm -q --cached -- "$f" >/dev/null 2>&1 || true; done
+  while IFS= read -r f; do [ -n "$f" ] && files+=("$f"); done < <(git diff --cached --name-only -- "${specs[@]}" 2>/dev/null)
+  [ "${#files[@]}" -gt 0 ] || return 0
+  local added
+  added="$(git diff --cached -- "${files[@]}" | { grep '^+' || true; } | { grep -v '^+++' || true; })"
+  if fx_contains_secret <<<"$added"; then
+    fx_die "secret or transcript marker detected in staged changes; checkpoint NOT committed" "$FX_E_SECRET"
+  fi
+  git commit -q -m "$msg" -- "${files[@]}" >/dev/null
+}
+
+front_matter() { # file key -> value (empty if absent)
+  awk -v k="$2" '
+    NR==1 && $0!="---" {exit}
+    NR>1 && $0=="---" {exit}
+    NR>1 { i=index($0,":"); if (i>0) { key=substr($0,1,i-1); if (key==k) { v=substr($0,i+1); sub(/[ \t]+#.*$/,"",v); gsub(/^[ \t"]+|[ \t"]+$/,"",v); print v; exit } } }
+  ' "$1"
+}
+
+code_fingerprint() {
+  local paths=() p droot
+  while IFS= read -r p; do [ -n "$p" ] && paths+=("$p"); done < <(fx_stack '.fingerprint_paths // [] | .[]')
+  [ "${#paths[@]}" -gt 0 ] || { echo none; return; }
+  droot="$(fx_policy .delivery_root)/"
+  git ls-files -co --exclude-standard -- "${paths[@]}" | sort -u | while IFS= read -r f; do
+    case "$f" in "$droot"*) continue ;; esac
+    if [ -f "$f" ]; then printf '%s %s\n' "$f" "$(fx_sha256_file "$f")"; else printf '%s MISSING\n' "$f"; fi
+  done | fx_sha256_stdin
+}
+
+inputs_fingerprint() { # stage
+  local s status art parts=""
+  for s in $(fx_policy ".stages[] | select(.id==\"$1\") | .inputs.stages[]"); do
+    status="$(st -r ".stages[\"$s\"].status")"
+    art="$(st -r ".stages[\"$s\"].artifact // empty")"
+    if [ "$status" = "skipped" ]; then parts="$parts $s:skipped"
+    elif [ -n "$art" ] && [ -f "$S_DIR/$art" ]; then parts="$parts $s:$(fx_sha256_file "$S_DIR/$art")"
+    else parts="$parts $s:missing"; fi
+  done
+  if [ "$(fx_policy ".stages[] | select(.id==\"$1\") | .inputs.code")" = "true" ]; then
+    parts="$parts code:$(code_fingerprint)"
+  fi
+  printf '%s' "$parts" | fx_sha256_stdin
+}
+
+# jq library: transitive dependents of a stage, from policy.
+JQ_DEPS='def deps($p; $s): [ $p.stages[] | select(.after | index($s)) | .id ] as $d
+  | ($d + ($d | map(deps($p; .)) | add // [])) | unique;'
+
+invalidate_with_dependents() { # stage reason
+  local p ids
+  p="$(cat "$FX_POLICY")"
+  ids="$("$JQ" -nr --argjson p "$p" --arg s "$1" "$JQ_DEPS [\$s] + deps(\$p; \$s) | .[]")"
+  for id in $ids; do
+    case "$(st -r ".stages[\"$id\"].status")" in
+      done|failed|running|interrupted)
+        st --arg id "$id" '.stages[$id].status = "invalidated"' | st_write
+        ev stage_invalidated "stage=$id" "reason=$2" ;;
+    esac
+  done
+}
+
+ready_stages() {
+  local p
+  p="$(cat "$FX_POLICY")"
+  st -r --argjson p "$p" '
+    . as $s | $p.stages[]
+    | select(($s.stages[.id].status | IN("done","skipped")) | not)
+    | select([.after[] | $s.stages[.].status | IN("done","skipped")] | all)
+    | .id'
+}
+
+# --- commands ----------------------------------------------------------------
+
+cmd_init() {
+  local issue="${1:-}" slug="${2:-}" branch dir stack
+  [ -n "$issue" ] && [ -n "$slug" ] || fx_die "usage: init <issue> <slug> [--branch b]" "$FX_E_USAGE"
+  case "$issue" in *[!0-9]*) fx_die "issue must be numeric" "$FX_E_USAGE" ;; esac
+  printf '%s' "$slug" | grep -Eq '^[a-z0-9][a-z0-9-]{0,48}$' || fx_die "slug must match [a-z0-9-]{1,49}" "$FX_E_USAGE"
+  [ -n "$OWNER" ] || fx_die "owner required (--owner or FACTORY_OWNER)" "$FX_E_USAGE"
+  if fx_find_delivery_dir "$issue" >/dev/null; then fx_die "issue #$issue already initialised; use resume" "$FX_E_INVALID"; fi
+  branch="$(opt branch "" "$@")"
+  [ -n "$branch" ] || branch="$(git symbolic-ref --short -q HEAD || echo detached)"
+  dir="$(fx_delivery_root)/$issue-$slug"
+  mkdir -p "$dir" "$REPO/.factory/locks"
+  stack="$(cat "$FX_STACK")"
+  S_DIR="$dir"; S_FILE="$dir/state.json"; S_ISSUE="$issue"
+  fx_lock_acquire "$(mutex_dir "$S_ISSUE")"
+  "$JQ" -n --argjson p "$(cat "$FX_POLICY")" --argjson stack "$stack" \
+     --argjson issue "$issue" --arg slug "$slug" --arg branch "$branch" --arg now "$(fx_now_iso)" '
+    { schema: 1, issue: $issue, slug: $slug, branch: $branch, stack: $stack.stack,
+      status: "in_progress", created_at: $now, updated_at: $now,
+      stage_order: [$p.stages[].id],
+      stages: ([$p.stages[] | {key: .id, value: {
+        status: (if (.skip_unless_stack // null) != null and ($stack[.skip_unless_stack] | not) then "skipped" else "pending" end),
+        attempt: 0, started_at: null, finished_at: null, artifact: null,
+        artifact_sha256: null, inputs_fingerprint: null }}] | from_entries),
+      budgets: ($p.budgets | map_values({used: 0, max: .max})),
+      awaiting: null, escalation: null, flags: [], human_interventions: 0 }' | st_write
+  "$JQ" -n --arg o "$OWNER" --argjson hb "$(fx_now_epoch)" '{owner:$o, heartbeat:$hb}' \
+    | fx_atomic_write "$(lock_file "$issue")" --json
+  rel "$dir" > "$REPO/.factory/current"
+  ev issue_started "owner=$OWNER"
+  for s in $(st -r '.stage_order[] as $id | select(.stages[$id].status=="skipped") | $id'); do
+    ev stage_skipped "stage=$s" "reason=not applicable to stack $(st -r .stack)"
+  done
+  commit_checkpoint "factory(#$issue): init delivery state"
+  echo "$(rel "$dir")"
+}
+
+cmd_claim() {
+  load_dir
+  local lf holder hb now ttl
+  [ -n "$OWNER" ] || fx_die "owner required" "$FX_E_USAGE"
+  lf="$(lock_file "$S_ISSUE")"; mkdir -p "$(dirname "$lf")"
+  now="$(fx_now_epoch)"; ttl="$(fx_policy .session_lock_ttl_seconds)"
+  if [ -f "$lf" ]; then
+    holder="$("$JQ" -r .owner "$lf")"; hb="$("$JQ" -r .heartbeat "$lf")"
+    if [ "$holder" != "$OWNER" ]; then
+      if [ $((now - hb)) -le "$ttl" ]; then
+        fx_die "issue #$S_ISSUE is actively driven by '$holder' (heartbeat $((now - hb))s ago)" "$FX_E_LOCKED"
+      fi
+      has_flag --steal "$@" || fx_die "stale claim by '$holder'; re-run with --steal" "$FX_E_LOCKED"
+      ev session_lock_stolen "owner=$OWNER" "from=$holder"
+    fi
+  fi
+  "$JQ" -n --arg o "$OWNER" --argjson hb "$now" '{owner:$o, heartbeat:$hb}' | fx_atomic_write "$lf" --json
+  rel "$S_DIR" > "$REPO/.factory/current"
+  ev session_claimed "owner=$OWNER"
+}
+
+cmd_release() {
+  load_dir; require_owner
+  rm -f "$(lock_file "$S_ISSUE")"
+  ev session_released "owner=$OWNER"
+}
+
+cmd_show() {
+  load_dir
+  if has_flag --json "$@"; then cat "$S_FILE"; return; fi
+  st -r '
+    "#\(.issue) \(.slug)  [\(.status)]  branch=\(.branch)  stack=\(.stack)",
+    (.stage_order[] as $id | .stages[$id] | "  \($id | .+"               " | .[0:15]) \(.status)\(if .attempt > 1 then " (attempt \(.attempt))" else "" end)"),
+    "  budgets: " + ([.budgets | to_entries[] | "\(.key) \(.value.used)/\(.value.max)"] | join(", ")),
+    (if .awaiting then "  AWAITING HUMAN \(.awaiting.checkpoint): \(.awaiting.reason)" else empty end),
+    (if (.flags | length) > 0 then "  flags: " + ([.flags[].checkpoint] | join(",")) else empty end)'
+}
+
+cmd_get() { load_dir; st -r "${1:-.}"; }
+
+cmd_dir() { load_dir; echo "$S_DIR"; }
+
+cmd_next() {
+  load_dir
+  local status r
+  status="$(st -r .status)"
+  case "$status" in awaiting_human|escalated|done|cancelled) echo "blocked:$status"; return ;; esac
+  r="$(ready_stages)"
+  if [ -z "$r" ]; then
+    if [ "$(st -r '[.stages[].status | IN("done","skipped")] | all')" = "true" ]; then echo complete; else echo "blocked:dependencies"; fi
+    return
+  fi
+  if has_flag --all "$@"; then echo "$r"; else echo "$r" | head -n1; fi
+}
+
+cmd_start() {
+  local stage="${1:-}" cur art attempt
+  require_stage "$stage"; mutation_begin
+  [ "$(st -r .status)" = "in_progress" ] || fx_die "issue status is $(st -r .status); cannot start $stage" "$FX_E_INVALID"
+  cur="$(st -r ".stages[\"$stage\"].status")"
+  case "$cur" in pending|failed|invalidated|interrupted) ;; *) fx_die "stage $stage is $cur; cannot start" "$FX_E_INVALID" ;; esac
+  ready_stages | grep -qx "$stage" || fx_die "stage $stage has unmet dependencies" "$FX_E_INVALID"
+  attempt=$(( $(st -r ".stages[\"$stage\"].attempt") + 1 ))
+  art="$(fx_policy ".stages[] | select(.id==\"$stage\") | .artifact // empty" | sed "s/{attempt}/$attempt/")"
+  st --arg s "$stage" --argjson a "$attempt" --arg art "$art" --arg now "$(fx_now_iso)" '
+    .stages[$s] += {status:"running", attempt:$a, started_at:$now, finished_at:null,
+                    artifact:(if $art == "" then null else $art end), artifact_sha256:null, inputs_fingerprint:null}' | st_write
+  ev stage_started "stage=$stage" "attempt=$attempt"
+  commit_checkpoint "factory(#$S_ISSUE): start $stage (attempt $attempt)"
+  [ -n "$art" ] && echo "$(rel "$S_DIR")/$art" || true
+}
+
+cmd_complete() {
+  local stage="${1:-}" art sha fp k v started dur findings rule_json n i key op val cp trig="" trig_reason=""
+  require_stage "$stage"; mutation_begin
+  [ "$(st -r ".stages[\"$stage\"].status")" = "running" ] || fx_die "stage $stage is not running" "$FX_E_INVALID"
+  art="$(st -r ".stages[\"$stage\"].artifact // empty")"
+  sha=null
+  if [ -n "$art" ]; then
+    [ -s "$S_DIR/$art" ] || fx_die "artifact missing or empty: $(rel "$S_DIR")/$art" "$FX_E_INVALID"
+    for k in $(fx_policy ".stages[] | select(.id==\"$stage\") | .required_front_matter // [] | .[]"); do
+      [ -n "$(front_matter "$S_DIR/$art" "$k")" ] || fx_die "artifact $art lacks front matter key '$k'" "$FX_E_INVALID"
+    done
+    if fx_contains_secret < "$S_DIR/$art"; then fx_die "secret/transcript marker in $art" "$FX_E_SECRET"; fi
+    sha="\"$(fx_sha256_file "$S_DIR/$art")\""
+  fi
+  fp="$(inputs_fingerprint "$stage")"
+  started="$(st -r ".stages[\"$stage\"].started_at")"
+  dur="$("$JQ" -nr --arg s "$started" --argjson now "$(fx_now_epoch)" '(($now - ($s | fromdateiso8601)) * 1000) | floor')"
+
+  # Deterministic human checkpoints from artifact front matter.
+  n="$(fx_policy ".stages[] | select(.id==\"$stage\") | .await_human_when // [] | length")"
+  i=0
+  while [ "$i" -lt "$n" ]; do
+    rule_json="$(fx_policy ".stages[] | select(.id==\"$stage\") | .await_human_when[$i]")"
+    key="$("$JQ" -r .key <<<"$rule_json")"; op="$("$JQ" -r .op <<<"$rule_json")"
+    val="$("$JQ" -r '.value // empty' <<<"$rule_json")"; cp="$("$JQ" -r .checkpoint <<<"$rule_json")"
+    v="$(front_matter "$S_DIR/$art" "$key")"
+    if { [ "$op" = "eq" ] && [ "$v" = "$val" ]; } || { [ "$op" = "gt0" ] && printf '%s' "$v" | grep -Eq '^[0-9]+$' && [ "$v" -gt 0 ]; }; then
+      trig="$cp"; trig_reason="$stage: $key=$v"; break
+    fi
+    i=$((i + 1))
+  done
+
+  fx_crashpoint before_state_write
+  st --arg s "$stage" --argjson sha "$sha" --arg fp "$fp" --arg now "$(fx_now_iso)" \
+     --arg cp "$trig" --arg why "$(printf '%s' "$trig_reason" | fx_redact)" '
+    .stages[$s] += {status:"done", finished_at:$now, artifact_sha256:$sha, inputs_fingerprint:$fp}
+    | if $cp != "" then .status = "awaiting_human" | .awaiting = {checkpoint:$cp, reason:$why, since:$now}
+                        | .human_interventions += 1 else . end' | st_write
+  fx_crashpoint after_state_write
+  ev stage_completed "stage=$stage" "attempt=$(st -r ".stages[\"$stage\"].attempt")" "duration_ms=$dur"
+  findings="$(fx_policy ".stages[] | select(.id==\"$stage\") | .findings // empty")"
+  if [ -n "$findings" ]; then
+    ev findings "source=$findings" "stage=$stage" \
+      "blocker=$(front_matter "$S_DIR/$art" findings_blocker)" \
+      "major=$(front_matter "$S_DIR/$art" findings_major)" \
+      "minor=$(front_matter "$S_DIR/$art" findings_minor)" \
+      "verdict=$(front_matter "$S_DIR/$art" verdict)"
+  fi
+  [ -n "$trig" ] && ev human_intervention_requested "checkpoint=$trig" "kind=checkpoint" "reason=$trig_reason"
+  fx_crashpoint after_events
+  commit_checkpoint "factory(#$S_ISSUE): $stage done" "$stage"
+  fx_crashpoint after_commit
+  if [ -n "$trig" ]; then echo "awaiting_human:$trig"; else echo "done"; fi
+}
+
+cmd_fail() {
+  local stage="${1:-}"; shift || true
+  local reason; reason="$(opt reason "" "$@")"
+  [ -n "$reason" ] || fx_die "--reason required" "$FX_E_USAGE"
+  require_stage "$stage"; mutation_begin
+  [ "$(st -r ".stages[\"$stage\"].status")" = "running" ] || fx_die "stage $stage is not running" "$FX_E_INVALID"
+  st --arg s "$stage" --arg now "$(fx_now_iso)" '.stages[$s] += {status:"failed", finished_at:$now}' | st_write
+  ev stage_failed "stage=$stage" "reason=$reason"
+  commit_checkpoint "factory(#$S_ISSUE): $stage failed"
+}
+
+cmd_skip() {
+  local stage="${1:-}"; shift || true
+  local reason; reason="$(opt reason "" "$@")"
+  [ -n "$reason" ] || fx_die "--reason required" "$FX_E_USAGE"
+  require_stage "$stage"; mutation_begin
+  [ "$(st -r ".stages[\"$stage\"].status")" = "pending" ] || fx_die "only pending stages can be skipped" "$FX_E_INVALID"
+  st --arg s "$stage" '.stages[$s].status = "skipped"' | st_write
+  ev stage_skipped "stage=$stage" "reason=$reason"
+  commit_checkpoint "factory(#$S_ISSUE): skip $stage"
+}
+
+cmd_invalidate() {
+  local stage="${1:-}"; shift || true
+  local reason; reason="$(opt reason "" "$@")"
+  [ -n "$reason" ] || fx_die "--reason required" "$FX_E_USAGE"
+  require_stage "$stage"; mutation_begin
+  invalidate_with_dependents "$stage" "$reason"
+  commit_checkpoint "factory(#$S_ISSUE): invalidate $stage and dependents"
+}
+
+cmd_reconcile() {
+  mutation_begin
+  local relf head_state wt_state ok=1 s art sha recorded changed=0 fp rec recovered=""
+  relf="$(rel "$S_FILE")"
+
+  # 1. Crash between state write and checkpoint commit.
+  if head_state="$(git show "HEAD:$relf" 2>/dev/null)"; then
+    wt_state="$(cat "$S_FILE")"
+    if [ "$("$JQ" -n --argjson a "$head_state" --argjson b "$wt_state" '($a|del(.updated_at)) == ($b|del(.updated_at))')" != "true" ]; then
+      for s in $("$JQ" -nr --argjson h "$head_state" --argjson w "$wt_state" \
+                 '$w.stages | to_entries[] | select(.value.status=="done" and $h.stages[.key].status != "done") | .key'); do
+        recovered="$recovered $s"
+        art="$(st -r ".stages[\"$s\"].artifact // empty")"
+        recorded="$(st -r ".stages[\"$s\"].artifact_sha256 // empty")"
+        if [ -n "$art" ]; then
+          if [ -f "$S_DIR/$art" ]; then sha="$(fx_sha256_file "$S_DIR/$art")"; else sha=""; fi
+          [ "$sha" = "$recorded" ] || ok=0
+        fi
+      done
+      if [ "$ok" = 1 ]; then
+        for s in $recovered; do ev checkpoint_recovered "stage=$s" "reason=uncommitted checkpoint finalized after interruption"; done
+      else
+        recovered=""
+        # Roll back to committed state but never lose consumed budget or interventions.
+        "$JQ" -n --argjson h "$head_state" --argjson w "$wt_state" '
+          $h | .budgets = (.budgets | with_entries(.value.used = ([.value.used, ($w.budgets[.key].used // 0)] | max)))
+             | .human_interventions = ([.human_interventions, $w.human_interventions] | max)' | st_write
+        ev checkpoint_rolled_back "reason=artifact changed after uncommitted checkpoint"
+      fi
+      changed=1
+    fi
+  else
+    changed=1  # state never committed (crash during init)
+  fi
+
+  # 2. Stages left running by a dead orchestrator are interrupted.
+  for s in $(st -r '.stages | to_entries[] | select(.value.status=="running") | .key'); do
+    st --arg s "$s" '.stages[$s].status = "interrupted"' | st_write
+    ev stage_interrupted "stage=$s" "attempt=$(st -r ".stages[\"$s\"].attempt")"
+    changed=1
+  done
+
+  # 3. Downstream invalidation: inputs (upstream artifacts / code) changed since checkpoint.
+  for s in $(st -r '.stage_order[]'); do
+    [ "$(st -r ".stages[\"$s\"].status")" = "done" ] || continue
+    rec="$(st -r ".stages[\"$s\"].inputs_fingerprint // empty")"
+    fp="$(inputs_fingerprint "$s")"
+    if [ "$fp" != "$rec" ]; then
+      invalidate_with_dependents "$s" "inputs changed since checkpoint"
+      changed=1
+    fi
+  done
+
+  [ "$changed" = 1 ] && commit_checkpoint "factory(#$S_ISSUE): reconcile" "$recovered"
+  cmd_next
+}
+
+cmd_budget() {
+  local sub="${1:-}" name="${2:-}"; shift 2 || true
+  case "$sub" in
+    show) load_dir; st -r '.budgets | to_entries[] | "\(.key) \(.value.used)/\(.value.max)"'; return ;;
+    consume|grant) ;;
+    *) fx_die "usage: budget consume|grant|show <name>" "$FX_E_USAGE" ;;
+  esac
+  mutation_begin
+  [ "$(st -r ".budgets[\"$name\"] // empty")" != "" ] || fx_die "unknown budget: $name" "$FX_E_USAGE"
+  local used max reason
+  used="$(st -r ".budgets[\"$name\"].used")"; max="$(st -r ".budgets[\"$name\"].max")"
+  if [ "$sub" = consume ]; then
+    reason="$(opt reason "" "$@")"
+    if [ "$used" -ge "$max" ]; then
+      st --arg b "$name" --arg now "$(fx_now_iso)" '
+        .status = "escalated" | .escalation = {budget:$b, since:$now}
+        | .awaiting = {checkpoint:"ESC", reason:("retry budget exhausted: " + $b), since:$now}
+        | .human_interventions += 1' | st_write
+      ev budget_exhausted "budget=$name" "used=$used" "max=$max" "reason=$reason"
+      ev human_intervention_requested "checkpoint=ESC" "kind=escalation" "reason=budget $name exhausted"
+      commit_checkpoint "factory(#$S_ISSUE): ESCALATED budget $name exhausted ($used/$max)"
+      echo "exhausted:$name $used/$max" >&2
+      exit "$FX_E_BUDGET"
+    fi
+    st --arg b "$name" '.budgets[$b].used += 1' | st_write
+    ev budget_consumed "budget=$name" "used=$((used + 1))" "max=$max" "reason=$reason"
+    commit_checkpoint "factory(#$S_ISSUE): budget $name $((used + 1))/$max"
+    echo "$name $((used + 1))/$max"
+  else
+    local n="${1:-}"; shift || true
+    case "$n" in ''|*[!0-9]*) fx_die "usage: budget grant <name> <n> --reason R" "$FX_E_USAGE" ;; esac
+    reason="$(opt reason "" "$@")"; [ -n "$reason" ] || fx_die "--reason required" "$FX_E_USAGE"
+    st --arg b "$name" --argjson n "$n" '
+      .budgets[$b].max += $n
+      | if .status == "escalated" and .escalation.budget == $b
+        then .status = "in_progress" | .escalation = null | .awaiting = null else . end' | st_write
+    ev budget_granted "budget=$name" "count=$n" "max=$((max + n))" "reason=$reason"
+    commit_checkpoint "factory(#$S_ISSUE): human granted +$n $name"
+  fi
+}
+
+cmd_await() {
+  local cp reason; cp="$(opt checkpoint "" "$@")"; reason="$(opt reason "" "$@")"
+  [ -n "$cp" ] && [ -n "$reason" ] || fx_die "usage: await --checkpoint C --reason R" "$FX_E_USAGE"
+  fx_policy ".blocking_checkpoints | index(\"$cp\")" | grep -qv null || fx_die "$cp is not a blocking checkpoint (use flag)" "$FX_E_USAGE"
+  mutation_begin
+  [ "$(st -r .status)" = "in_progress" ] || [ "$(st -r .status)" = "pr_open" ] || fx_die "cannot await from status $(st -r .status)" "$FX_E_INVALID"
+  st --arg cp "$cp" --arg r "$(printf '%s' "$reason" | fx_redact | cut -c1-500)" --arg now "$(fx_now_iso)" '
+    .status = "awaiting_human" | .awaiting = {checkpoint:$cp, reason:$r, since:$now} | .human_interventions += 1' | st_write
+  ev human_intervention_requested "checkpoint=$cp" "kind=checkpoint" "reason=$reason"
+  commit_checkpoint "factory(#$S_ISSUE): awaiting human ($cp)"
+}
+
+cmd_flag() {
+  local cp reason; cp="$(opt checkpoint "" "$@")"; reason="$(opt reason "" "$@")"
+  [ -n "$cp" ] && [ -n "$reason" ] || fx_die "usage: flag --checkpoint H3|H4 --reason R" "$FX_E_USAGE"
+  [ "$(fx_policy ".flag_only_checkpoints[\"$cp\"] // empty")" != "" ] || fx_die "$cp is not a flag-only checkpoint" "$FX_E_USAGE"
+  mutation_begin
+  st --arg cp "$cp" --arg r "$(printf '%s' "$reason" | fx_redact | cut -c1-500)" --arg now "$(fx_now_iso)" '
+    if any(.flags[]; .checkpoint == $cp) then . else .flags += [{checkpoint:$cp, reason:$r, since:$now}] end' | st_write
+  ev human_intervention_requested "checkpoint=$cp" "kind=flag" "reason=$reason"
+  commit_checkpoint "factory(#$S_ISSUE): flag $cp for merge review"
+}
+
+cmd_resolve() {
+  local res note since wait
+  res="$(opt resolution "" "$@")"; note="$(opt note "" "$@")"
+  case "$res" in approved|answered|rejected) ;; *) fx_die "--resolution approved|answered|rejected" "$FX_E_USAGE" ;; esac
+  mutation_begin
+  case "$(st -r .status)" in awaiting_human|escalated) ;; *) fx_die "nothing awaiting human" "$FX_E_INVALID" ;; esac
+  since="$(st -r '.awaiting.since // .escalation.since')"
+  wait="$("$JQ" -nr --arg s "$since" --argjson now "$(fx_now_epoch)" '(($now - ($s|fromdateiso8601)) * 1000) | floor')"
+  ev human_intervention_resolved "checkpoint=$(st -r '.awaiting.checkpoint // "ESC"')" "resolution=$res" "duration_ms=$wait" "reason=$note"
+  st --arg res "$res" '.status = (if $res == "rejected" then "cancelled" else "in_progress" end) | .awaiting = null | .escalation = null' | st_write
+  commit_checkpoint "factory(#$S_ISSUE): human $res"
+}
+
+cmd_set_status() {
+  local to="${1:-}" from; shift || true
+  mutation_begin
+  from="$(st -r .status)"
+  case "$from:$to" in
+    in_progress:pr_open|pr_open:in_progress|pr_open:done|*:cancelled) ;;
+    *) fx_die "invalid status transition $from -> $to" "$FX_E_INVALID" ;;
+  esac
+  if [ "$to" = done ] && [ "$(st -r '[.stages[].status | IN("done","skipped")] | all')" != "true" ]; then
+    fx_die "cannot mark done: not all stages done" "$FX_E_INVALID"
+  fi
+  st --arg to "$to" '.status = $to' | st_write
+  ev status_changed "from=$from" "to=$to" "reason=$(opt reason "" "$@")"
+  commit_checkpoint "factory(#$S_ISSUE): status $to"
+}
+
+case "$CMD" in
+  init) cmd_init "$@" ;;
+  claim) cmd_claim "$@" ;;
+  release) cmd_release ;;
+  show) cmd_show "$@" ;;
+  get) cmd_get "$@" ;;
+  dir) cmd_dir ;;
+  next) cmd_next "$@" ;;
+  start) cmd_start "$@" ;;
+  complete) cmd_complete "$@" ;;
+  fail) cmd_fail "$@" ;;
+  skip) cmd_skip "$@" ;;
+  invalidate) cmd_invalidate "$@" ;;
+  reconcile) cmd_reconcile ;;
+  budget) cmd_budget "$@" ;;
+  await) cmd_await "$@" ;;
+  flag) cmd_flag "$@" ;;
+  resolve) cmd_resolve "$@" ;;
+  set-status) cmd_set_status "$@" ;;
+  *) fx_die "unknown command: $CMD" "$FX_E_USAGE" ;;
+esac

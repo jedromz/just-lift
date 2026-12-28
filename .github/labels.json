@@ -1,0 +1,11 @@
+[
+  {"name": "factory:proposed",        "color": "c5def5", "description": "Drafted; awaiting PO acceptance"},
+  {"name": "factory:ready",           "color": "0e8a16", "description": "PO accepted the business requirements (H1); factory may deliver"},
+  {"name": "factory:in-progress",     "color": "1d76db", "description": "A factory pipeline is driving this issue"},
+  {"name": "factory:needs-po",        "color": "d93f0b", "description": "Blocked on a human checkpoint or escalation"},
+  {"name": "factory:security-review", "color": "b60205", "description": "H3: touches security-sensitive paths"},
+  {"name": "factory:new-dependency",  "color": "fbca04", "description": "H4: adds an external dependency"},
+  {"name": "type:feature",            "color": "a2eeef", "description": "User-facing capability"},
+  {"name": "type:bug",                "color": "d73a4a", "description": "Incorrect behaviour"},
+  {"name": "type:chore",              "color": "ededed", "description": "Tooling, refactoring, CI"}
+]
