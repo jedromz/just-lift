@@ -48,6 +48,10 @@ Phase 2. Don't start app work outside the factory workflow.
    event or state. Checkpoint commits are scanned and refused if they contain any.
 10. Don't claim a security control or external capability works unless the
     enforcement matrix or a run you just did verifies it.
+11. **Single active writer** (until TD-1 in `factory/docs/known-issues.md` is closed):
+    only the issue's orchestrator runs mutating `factory/bin/state` / `factory/bin/event`
+    commands, one at a time. Never background them, run them in parallel, or call
+    them from subagents.
 
 ## Autonomy
 Decide routine technical matters yourself and record them, as assumptions in the

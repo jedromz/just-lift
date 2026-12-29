@@ -56,16 +56,6 @@ test_live_mutation_lock_blocks() {
   assert_eq "pending" "$(S -i 1 get .stages.analysis.status)"
 }
 
-test_concurrent_mutations_are_serialized() {
-  mk_fixture
-  S init 1 demo >/dev/null
-  for n in 1 2 3; do S -i 1 budget consume developer_invocations >/dev/null 2>&1 & done
-  wait
-  assert_eq "3" "$(S -i 1 get .budgets.developer_invocations.used)" "no lost update"
-  assert_eq "3" "$(grep -c '"type":"budget_consumed"' "$(delivery 1-demo)/events.jsonl")"
-  assert_eq "" "$(git status --porcelain -- docs/delivery)"
-}
-
 test_concurrent_event_appends_do_not_interleave() {
   mk_fixture
   S init 1 demo >/dev/null

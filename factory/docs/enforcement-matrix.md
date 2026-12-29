@@ -37,6 +37,7 @@ Last updated: Phase 1 (2026-12-28). **No live probes have run yet.**
 | Checkpoint commits refuse credentials/transcript markers | `scan-secrets` on staged additions | unit-tested; pattern-based, so it can miss novel formats |
 | Events can't carry prompts/outputs | type/key whitelist, scalar values, redaction, truncation | unit-tested |
 | One orchestrator per issue | session claim + TTL + explicit `--steal` | unit-tested |
+| Parallel mutations of one issue are serialised | `mkdir` mutation lock | **not guaranteed** (TD-1, `known-issues.md`); single-writer rule is procedural |
 | Crash consistency | atomic rename, committed checkpoints, `reconcile` | unit-tested with SIGKILL injection; not fsync'd |
 
 ## GitHub (server side)

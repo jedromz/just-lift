@@ -53,7 +53,9 @@ transition/validation · `66` secret detected · `75` locked · `77` scoped toke
 ### Crash consistency
 
 1. A short-lived mutation lock (`.factory/locks/<issue>.mutex`, `mkdir`-atomic,
-   stale if its pid is dead) serialises writers.
+   stale if its pid is dead) serialises writers. Parallel mutations are **not**
+   proven safe (TD-1 in `docs/known-issues.md`): until that is closed, one process
+   at a time mutates an issue's state (single active writer).
 2. `state.json` is replaced atomically (temp file + rename). Events are appended
    as single lines and tolerated if truncated (metrics skip corrupt lines).
 3. Each transition is committed (`factory(#N): …`) together with the delivery dir
