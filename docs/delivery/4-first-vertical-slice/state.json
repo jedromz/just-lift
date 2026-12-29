@@ -4,9 +4,9 @@
   "slug": "first-vertical-slice",
   "branch": "feat/4-first-vertical-slice",
   "stack": "ios-swift",
-  "status": "in_progress",
+  "status": "awaiting_human",
   "created_at": "2026-12-29T12:11:54Z",
-  "updated_at": "2026-12-29T12:14:02Z",
+  "updated_at": "2026-12-29T12:15:54Z",
   "stage_order": [
     "analysis",
     "architecture",
@@ -28,13 +28,13 @@
       "inputs_fingerprint": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     },
     "architecture": {
-      "status": "running",
+      "status": "done",
       "attempt": 1,
       "started_at": "2026-12-29T12:12:38Z",
-      "finished_at": null,
+      "finished_at": "2026-12-29T12:15:54Z",
       "artifact": "02-architecture.md",
-      "artifact_sha256": null,
-      "inputs_fingerprint": null
+      "artifact_sha256": "cbcf360d6165b8fea0c99a28b86a7358d79853356d4fc0db3fe01f573424f57a",
+      "inputs_fingerprint": "6cc4b09f3ee6781d0c5344a5d80fe9c02c93d05b0454003c977e0fd09d9c4ab7"
     },
     "ux": {
       "status": "done",
@@ -121,8 +121,12 @@
       "max": 1
     }
   },
-  "awaiting": null,
+  "awaiting": {
+    "checkpoint": "H2",
+    "reason": "architecture: impact=high",
+    "since": "2026-12-29T12:15:54Z"
+  },
   "escalation": null,
   "flags": [],
-  "human_interventions": 0
+  "human_interventions": 1
 }
