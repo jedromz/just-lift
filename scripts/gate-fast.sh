@@ -14,8 +14,8 @@ ok=true passed=0 failed=0 warnings=0
 
 if [ -f "$PKG/Package.swift" ]; then
   (cd "$PKG" && swift test) > "$logs/test.txt" 2>&1 || ok=false
-  passed=$(grep -cE '^. Test .+ passed after' "$logs/test.txt" || true)
-  failed=$(grep -cE '^. Test .+ failed after' "$logs/test.txt" || true)
+  passed=$(grep -E '^. Test .+ passed after' "$logs/test.txt" | grep -vc 'Test run with' || true)
+  failed=$(grep -E '^. Test .+ failed after' "$logs/test.txt" | grep -vc 'Test run with' || true)
   xp=$(sed -nE 's/.*Executed ([0-9]+) tests?, with ([0-9]+) failures?.*/\1 \2/p' "$logs/test.txt" | tail -n1)
   if [ -n "$xp" ]; then set -- $xp; passed=$((passed + $1 - $2)); failed=$((failed + $2)); fi
   if [ "$ok" != true ]; then
