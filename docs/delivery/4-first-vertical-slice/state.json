@@ -6,7 +6,7 @@
   "stack": "ios-swift",
   "status": "in_progress",
   "created_at": "2026-12-29T12:11:54Z",
-  "updated_at": "2026-12-29T12:31:59Z",
+  "updated_at": "2026-12-29T12:39:22Z",
   "stage_order": [
     "analysis",
     "architecture",
@@ -55,13 +55,13 @@
       "inputs_fingerprint": "0a1e8b22c7f4ee1b359f764e59b8f321f2d5c6aa00e19b7cf143787b1c2b0dd6"
     },
     "qa": {
-      "status": "running",
+      "status": "done",
       "attempt": 1,
       "started_at": "2026-12-29T12:31:59Z",
-      "finished_at": null,
+      "finished_at": "2026-12-29T12:39:22Z",
       "artifact": "04-qa-r1.md",
-      "artifact_sha256": null,
-      "inputs_fingerprint": null
+      "artifact_sha256": "c518efcd5d00733501bbcc8b9d18cb6c99a2a562f3013a568ac26bafc4bb0832",
+      "inputs_fingerprint": "2fc4057e7a5be8cc885ada28a2813c4d78966cdb2d349f6e4eeae5b96b097324"
     },
     "review": {
       "status": "pending",
