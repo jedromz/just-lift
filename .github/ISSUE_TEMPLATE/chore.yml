@@ -1,0 +1,15 @@
+name: Chore / technical
+description: Tooling, refactoring, CI, factory changes.
+labels: ["type:chore", "factory:proposed"]
+body:
+  - type: textarea
+    id: what
+    attributes: { label: What and why }
+    validations: { required: true }
+  - type: checkboxes
+    id: sensitive
+    attributes:
+      label: Sensitivity
+      options:
+        - label: Touches .claude/, factory/, .github/ or scripts/ (H3 security review)
+        - label: Adds an external dependency (H4)

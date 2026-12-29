@@ -1,0 +1,19 @@
+{
+  "stack": "docs-only",
+  "description": "Placeholder stack profile for Phases 1-4 (no app code yet). Replaced by the ios-swift profile in Phase 5.",
+  "gates": {
+    "bootstrap": null,
+    "fast": "factory/bin/gate-docs",
+    "ui": null
+  },
+  "gate_output": "factory-gate-v1",
+  "has_ui": false,
+  "source_paths": ["docs/product/*"],
+  "test_paths": [],
+  "module_manifests": [],
+  "design_system_paths": [],
+  "build_config_paths": [],
+  "dependency_manifests": [],
+  "fingerprint_paths": ["docs/product", "docs/adr", "docs/architecture.md"],
+  "skills": {}
+}

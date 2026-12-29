@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Fast gate for the docs-only stack (factory-gate-v1 contract).
+# Checks every tracked/untracked markdown file under docs/:
+#   - no credentials / transcript markers
+#   - no CRLF line endings
+#   - front matter (if opened with ---) is closed
+# Last stdout line is the JSON summary; exit 0 = pass.
+set -euo pipefail
+. "$(cd "$(dirname "$0")/../lib" && pwd -P)/common.sh"
+cd "$(fx_repo_root)"
+
+failed=0 checked=0
+while IFS= read -r f; do
+  [ -f "$f" ] || continue
+  checked=$((checked + 1))
+  if ! "$FACTORY_DIR/bin/scan-secrets" "$f" 2>/dev/null; then echo "FAIL secret-like content: $f"; failed=$((failed + 1)); continue; fi
+  if grep -q $'\r' "$f"; then echo "FAIL CRLF line endings: $f"; failed=$((failed + 1)); continue; fi
+  if [ "$(head -n1 "$f")" = "---" ] && [ "$(awk 'NR>1 && $0=="---"{print "closed"; exit}' "$f")" != "closed" ]; then
+    echo "FAIL unterminated front matter: $f"; failed=$((failed + 1))
+  fi
+done < <(git ls-files -co --exclude-standard -- 'docs/*.md' 'docs/**/*.md' | sort -u)
+
+passed=true; [ "$failed" -eq 0 ] || passed=false
+"$JQ" -nc --argjson p "$passed" --argjson c "$checked" --argjson f "$failed" \
+  '{gate:"fast", stack:"docs-only", passed:$p, tests:{passed:($c - $f), failed:$f}, warnings:0}'
+[ "$passed" = true ]

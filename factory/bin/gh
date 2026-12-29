@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# factory/bin/gh — the only way factory agents talk to GitHub.
+#   * uses ONLY the scoped fine-grained PAT (see factory/lib/token.sh); fails
+#     closed if it is missing — never falls back to the maintainer's gh login
+#   * runs gh with an empty, throwaway GH_CONFIG_DIR so the maintainer's stored
+#     gh credentials/keyring entry cannot be picked up
+#   * allows only the subcommands in policy.github.gh_allowed; `api` is GET-only
+# Usage: factory/bin/gh <gh args...>
+set -euo pipefail
+. "$(cd "$(dirname "$0")/../lib" && pwd -P)/common.sh"
+. "$FX_LIB_DIR/token.sh"
+
+[ $# -ge 1 ] || fx_die "usage: factory/bin/gh <subcommand> ..." "$FX_E_USAGE"
+
+group="$1"; action="${2:-}"
+allowed="$(fx_policy '.github.gh_allowed[]')"
+if [ "$group" = "api" ]; then
+  # GET only: no method override, no fields (fields imply POST), no input body.
+  for a in "$@"; do
+    case "$a" in
+      -X|--method|-X*|--method=*|-f|-F|--field|--raw-field|-f*|-F*|--field=*|--raw-field=*|--input|--input=*)
+        fx_die "gh api is read-only for the factory (GET without fields)" "$FX_E_INVALID" ;;
+    esac
+  done
+elif ! printf '%s\n' "$allowed" | grep -qx "$group $action"; then
+  fx_die "gh '$group $action' is not allowed for the factory (policy.github.gh_allowed)" "$FX_E_INVALID"
+fi
+
+tok="$(fx_factory_token)" || fx_die "scoped factory token unavailable — see factory/docs/github-setup.md (no fallback to personal credentials)" 77
+
+GH_BIN="${FACTORY_GH_BIN:-$(command -v gh || true)}"
+[ -n "$GH_BIN" ] || fx_die "gh CLI not installed" 69
+cfg="$(mktemp -d "${TMPDIR:-/tmp}/factory-gh.XXXXXX")"
+trap 'rm -rf "$cfg"' EXIT
+
+env -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN \
+  GH_TOKEN="$tok" GH_CONFIG_DIR="$cfg" GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 \
+  "$GH_BIN" "$@"

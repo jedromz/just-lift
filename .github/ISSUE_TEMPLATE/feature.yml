@@ -1,0 +1,30 @@
+name: Feature
+description: A user-facing capability. Becomes factory work once labelled factory:ready.
+labels: ["type:feature", "factory:proposed"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / user need
+      description: Who needs what, and why. Business language, not implementation.
+    validations: { required: true }
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Desired outcome
+      description: What is true when this is done?
+    validations: { required: true }
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria (draft)
+      description: "Given / When / Then. The product-analyst refines these."
+  - type: textarea
+    id: out_of_scope
+    attributes:
+      label: Out of scope
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Do not paste credentials or personal data.
