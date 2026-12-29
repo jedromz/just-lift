@@ -34,7 +34,11 @@ Until TD-1 is closed, **factory state is mutated by one process at a time**:
 
 This is a procedural rule (CLAUDE.md hard rule 11), **not** a technical control.
 The session claim already stops a second orchestrator; nothing stops one
-orchestrator from running commands in parallel.
+orchestrator from running commands in parallel. Phase 2 adds an advisory guard:
+`guard-bash.sh` denies mutating `state`/`event` commands from subagents, and the
+pipeline procedure runs one state command per Bash call. Hooks themselves
+(`record-event.sh`, `subagent-gate.sh`) still append events while the orchestrator
+waits for an agent; appends are single-line `O_APPEND` writes.
 
 ### Closing criteria
 Restore a concurrent-mutation test that passes repeatedly on both macOS and

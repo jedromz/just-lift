@@ -5,8 +5,7 @@ retry budgets, human checkpoints, observability and guard hooks. It has no app-
 or language-specific knowledge; everything stack-specific comes from
 `factory/stack.json` and the files that profile points to.
 
-Status: **Phase 1** (core only). Agents and the `/deliver-issue`, `/resume-issue`,
-`/factory-status`, `/new-issue` skills arrive in Phase 2. Enforcement claims are
+Status: **Phase 2** (core + role agents + workflow skills). Enforcement claims are
 limited to what `docs/enforcement-matrix.md` lists as verified.
 
 ## Layout
@@ -21,12 +20,59 @@ limited to what `docs/enforcement-matrix.md` lists as verified.
 | `bin/gh`, `bin/push` | the only GitHub access path; scoped fine-grained PAT, no fallback |
 | `bin/scan-secrets` | credential + transcript-marker scanner (used at every checkpoint commit) |
 | `bin/gate-docs` | fast gate of the placeholder `docs-only` stack |
+| `bin/status` | read-only overview of all deliveries, or one in detail (`/factory-status`) |
 | `lib/` | shared shell (bash 3.2 compatible, BSD + GNU portable) |
 | `templates/` | stage artifact + ADR templates (front-matter keys are machine-read) |
 | `tests/` | the core's own test suite (`factory/tests/run.sh`) |
 | `docs/` | enforcement matrix, GitHub setup |
 
 Hooks live in `.claude/hooks/core/` (generic) and `.claude/hooks/stack/` (stack pack, Phase 5).
+Agents live in `.claude/agents/`, workflow skills in `.claude/skills/`.
+
+## Agents and skills (Phase 2)
+
+The main session is the **orchestrator**. It runs the skills, is the single writer
+of workflow state (TD-1), commits, pushes and talks to GitHub. Each stage is
+delegated to a role agent whose `name` equals its `policy.json` role, so
+`guard-paths.sh` enforces the role's write paths from the hook's `agent_type`.
+
+| Agent | Stage | Writes | Tools | Model |
+|---|---|---|---|---|
+| `product-analyst` | analysis; drafts for `/new-issue` | `01-requirements.md`, `docs/product/` | Read, Grep, Glob, Write, Edit | sonnet |
+| `software-architect` | architecture | `02-architecture.md`, `docs/adr/`, `docs/architecture.md` | + Bash (read-only use) | opus |
+| `ux-designer` | ux (only if `stack.has_ui`) | `02-ux.md`, design system | Read, Grep, Glob, Write, Edit | sonnet |
+| `developer` (iOS Developer) | implementation and every fix round | stack source/test paths, `03-implementation.md` | + Bash | inherit |
+| `qa-engineer` | qa | stack test paths, `04-qa-r<k>.md` | + Bash | sonnet |
+| `code-reviewer` | review | `05-review-r<k>.md` only (no Edit) | Read, Grep, Glob, Bash, Write | opus |
+| `devops-engineer` | ci failure diagnosis, CI/infra fixes | `scripts/`, `.github/`, build config | + Bash | sonnet |
+
+Shared design choices:
+- No agent has the Agent tool (no nesting); `maxTurns` bounds every run.
+- `omitClaudeMd: true`: each agent carries only the rules it needs, which keeps
+  repeated context small. The orchestrator passes **paths**, never file contents,
+  and reads only front matter plus the agent's fixed handoff block (`RESULT:` ...).
+- Independence: QA gets the requirements and the diff, not the developer's notes;
+  the reviewer gets requirements, architecture, the QA report and the diff, matching
+  `policy.stages[].inputs`. Neither can edit production code.
+- Agents never run mutating `factory/bin/state` or `factory/bin/event`; `guard-bash.sh`
+  denies those commands inside subagents (advisory, like the rest of that guard).
+
+| Skill | Does | Mutates |
+|---|---|---|
+| `/new-issue <need>` | analyst drafts an issue; created as `factory:proposed` after confirmation | GitHub only |
+| `/deliver-issue <n>` | checks `factory:ready`, branches, `state init`, runs the pipeline | yes |
+| `/resume-issue <n> [answer]` | claim (human-confirmed takeover), `reconcile`, checkpoint answer, pipeline | yes |
+| `/factory-status [n]` | `bin/status` summary | no |
+
+The procedure both delivery skills follow is `.claude/skills/deliver-issue/pipeline.md`.
+Loop budgets: `developer_invocations` before every developer run; `qa_rounds` /
+`review_rounds` on each failing verdict (then `invalidate implementation`, which
+re-opens QA and review too); `ci_flaky_reruns` / `ci_fixes` on CI failures by class;
+`challenge_bounces` when an agent challenges an upstream artifact.
+`impl_gate_runs` is per developer invocation: the developer stops after 5 gate runs
+and the SubagentStop gate blocks once; it is not a state counter.
+The session owner id is `cc-<session id>`; a new session takes over a live claim only
+after the human confirms the old session has ended (`release` as the old owner).
 
 ## Workflow model
 

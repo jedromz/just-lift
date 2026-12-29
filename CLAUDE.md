@@ -7,9 +7,16 @@ human (Product Owner / Tech Lead) approves only business requirements,
 high-impact architecture, security-sensitive changes, new dependencies and
 the final merge.
 
-Status: **Phase 1, factory core only.** There is no app code yet, and the
-active stack profile is `docs-only`. Agents and workflow skills arrive in
-Phase 2. Don't start app work outside the factory workflow.
+Status: **Phase 2, factory core + agents and workflow skills.** There is no app
+code yet, and the active stack profile is `docs-only`. Don't start app work
+outside the factory workflow.
+
+## Workflow
+- `/new-issue <need>` drafts an issue (label `factory:proposed`); the PO accepts it with `factory:ready` (H1).
+- `/deliver-issue <n>` runs the pipeline; `/resume-issue <n> [answer]` continues it; `/factory-status [n]` reports.
+- The main session is the orchestrator: it alone mutates state, commits, pushes and
+  talks to GitHub. Role agents in `.claude/agents/` (names = `policy.json` roles) do
+  the stage work and return a short handoff. Procedure: `.claude/skills/deliver-issue/pipeline.md`.
 
 ## Product constraints (for when app work starts)
 - Swift, SwiftUI, SwiftData, Swift Charts; Swift Testing (XCTest only for UI/perf).
@@ -24,6 +31,7 @@ Phase 2. Don't start app work outside the factory workflow.
 - `factory/docs/enforcement-matrix.md`: what is actually enforced. Trust only rows marked `verified (live)`.
 - `factory/docs/github-setup.md`: token, ruleset and label setup (human steps).
 - `docs/delivery/<issue>-<slug>/`: per-issue stage artifacts + committed state.
+- `.claude/agents/`, `.claude/skills/`: role agents and workflow skills.
 
 ## Hard rules
 1. **Workflow state is written only by `factory/bin/state`.** Never edit `state.json`
@@ -65,6 +73,7 @@ error. H3 and H4 are merge flags, not stops.
 factory/tests/run.sh                         # factory core tests (must stay green)
 factory/bin/gate-docs                        # fast gate of the docs-only stack
 factory/bin/state -i <n> show | next         # issue state
+factory/bin/status [<n>]                     # read-only overview (used by /factory-status)
 factory/bin/metrics -i <n> --format markdown # PR metrics table
 ```
 
