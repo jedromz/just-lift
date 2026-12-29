@@ -45,6 +45,14 @@ m '\$\{?(FACTORY_GH_TOKEN|FACTORY_PUSH_TOKEN|GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE
 m "${B}(curl|wget)([[:space:]]|$)" && deny "direct network tools are not allowed; use factory/bin/gh"
 m "${B}(sudo|su)([[:space:]]|$)" && deny "privilege escalation is not allowed"
 
+# TD-1 single active writer: only the orchestrator (main session) mutates
+# workflow state. Subagents may read it (show/get/next/dir/budget show).
+if [ -n "$agent" ]; then
+  m "factory/bin/event([[:space:]\"';&|)]|$)" && deny "subagent $agent may not record events; report to the orchestrator (TD-1)"
+  m "factory/bin/state([[:space:]]+(-i|--owner)[[:space:]]+[^[:space:]]+)*[[:space:]]+(init|claim|release|start|complete|fail|skip|invalidate|reconcile|budget[[:space:]]+(consume|grant)|await|flag|resolve|set-status)([[:space:]\"';&|)]|$)" \
+    && deny "subagent $agent may not mutate workflow state; only the orchestrator does (TD-1)"
+fi
+
 # --- path-targeted writes ------------------------------------------------------
 # Drop the factory's own executables at command position, then look for write
 # operations aimed at guarded paths.

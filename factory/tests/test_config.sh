@@ -71,10 +71,16 @@ test_github_files_consistent() {
   wf="$(cat "$(SRC .github/workflows/factory-core.yml)")"
   assert_contains "$wf" "factory/tests/run.sh"
   assert_contains "$wf" "persist-credentials: false"
-  for ctx in $("$JQ" -r '.rules[] | select(.type=="required_status_checks") | .parameters.required_status_checks[].context | gsub(" "; "_")' "$r"); do
-    os="$(printf '%s' "$ctx" | sed -E 's/.*\((.*)\)/\1/')"
-    assert_contains "$wf" "$os" "required check $ctx has a matching matrix entry"
+  # Required checks == workflow job names, exactly (a renamed job would block every merge).
+  assert_eq "factory-core (ubuntu-latest)" \
+    "$("$JQ" -r '[.rules[] | select(.type=="required_status_checks") | .parameters.required_status_checks[].context] | join(",")' "$r")"
+  for ctx in "factory-core (ubuntu-latest)"; do
+    assert_contains "$wf" "name: $ctx" "required check $ctx is a job name"
   done
+  # Factory CI runs on Ubuntu only; macOS runners are reserved for iOS jobs.
+  assert_contains "$wf" "runs-on: ubuntu-latest"
+  assert_not_contains "$wf" "runs-on: macos" "factory-core must not use macOS runners"
+  assert_not_contains "$wf" "macos-latest]" "factory-core must not use macOS runners"
   grep -qx '.factory/' "$(SRC .gitignore)" || fail ".factory/ must be gitignored"
 }
 

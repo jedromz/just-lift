@@ -8,6 +8,8 @@
       "Bash(factory/bin/metrics)",
       "Bash(factory/bin/metrics *)",
       "Bash(factory/bin/gate-docs)",
+      "Bash(factory/bin/status)",
+      "Bash(factory/bin/status *)",
       "Bash(factory/bin/scan-secrets *)",
       "Bash(factory/bin/gh *)",
       "Bash(factory/bin/push)",

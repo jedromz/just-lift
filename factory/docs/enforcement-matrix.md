@@ -5,11 +5,12 @@ Everything else is intended behaviour.
 
 Status values:
 - `unit-tested`: the script's logic passes `factory/tests/` on synthetic input. This does NOT show that Claude Code invokes it or honours its decision.
+- `config-tested`: a test checks the committed configuration; not observed in a live session.
 - `unverified`: configured, but not yet probed against a running Claude Code session or GitHub.
 - `verified (live)`: probed in Phase 3 with the recorded command and outcome.
 - `advisory`: known to be bypassable. It's a mistake-catcher, not a boundary.
 
-Last updated: Phase 1 (2026-12-28). **No live probes have run yet.**
+Last updated: Phase 2 (2026-12-29). **No live probes have run yet.**
 
 ## Claude Code (client side)
 
@@ -25,7 +26,10 @@ Last updated: Phase 1 (2026-12-28). **No live probes have run yet.**
 | Token values never printed or read by Claude | deny `security find-*`, env dumps, token variable references | unit-tested | unverified | **advisory**: same regex limits |
 | Secret files unreadable by Read tool | `Read(...)` deny rules | — | unverified | — |
 | Bypass-permissions mode disabled in this project | `permissions.disableBypassPermissionsMode` | — | unverified | Your user-level `skipDangerousModePermissionPrompt: true` is unaffected |
-| Developer cannot finish while the gate is red | `subagent-gate.sh` (SubagentStop), blocks once | unit-tested | unverified | Wired to the developer agent in Phase 2 |
+| Developer cannot finish while the gate is red | `subagent-gate.sh` (SubagentStop), blocks once | unit-tested | unverified | Wired to the `developer` agent (Phase 2) |
+| Subagents cannot mutate workflow state (TD-1) | `guard-bash.sh` denies mutating `factory/bin/state` and any `factory/bin/event` when `agent_type` is set | unit-tested | unverified | **advisory**: regex-based; also depends on `agent_type` |
+| Role agents cannot spawn agents | `tools` lists in `.claude/agents/*.md` omit Agent | config-tested | unverified | - |
+| Agent/skill definitions match policy (roles, stages, budgets, checkpoints, wrapper allowlist, labels) | `factory/tests/test_agents.sh` | config-tested | - | Static consistency only; agent behaviour is not tested |
 | OS sandbox (Bash filesystem/network) | not enabled | — | — | Docs: sandbox settings belong in user or local settings, and "isn't a security boundary"; hooks run outside it. Phase 3 decides |
 
 ## Factory tooling

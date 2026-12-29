@@ -172,3 +172,20 @@ test_session_context_summarises_active_delivery() {
   assert_contains "$out" "#1 demo"
   assert_contains "$out" "analysis"
 }
+
+test_bash_state_mutation_reserved_for_orchestrator() {   # TD-1 single active writer
+  mk_fixture
+  for c in 'factory/bin/state -i 1 --owner x complete qa' \
+           'FACTORY_OWNER=x factory/bin/state -i 1 budget consume qa_rounds' \
+           './factory/bin/state --owner x -i 1 invalidate implementation --reason r' \
+           'factory/bin/state -i 1 show && factory/bin/state -i 1 --owner x start review' \
+           'factory/bin/event -i 1 gate_result gate=fast passed=true'; do
+    assert_eq deny "$(gb "$c" developer)" "subagent: $c"
+  done
+  for c in 'factory/bin/state -i 1 show' 'factory/bin/state -i 1 next --all' \
+           'factory/bin/state -i 1 get .status' 'factory/bin/state -i 1 budget show' 'factory/bin/state -i 1 dir'; do
+    assert_eq none "$(gb "$c" qa-engineer)" "subagent read: $c"
+  done
+  assert_eq none "$(gb 'factory/bin/state -i 1 --owner x complete qa')" "orchestrator may mutate"
+  assert_eq none "$(gb 'factory/bin/event -i 1 ci_result conclusion=success')" "orchestrator may record events"
+}

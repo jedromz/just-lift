@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Read-only factory overview for /factory-status. Never mutates anything.
+# Usage: factory/bin/status [[-i] <issue>]
+#   no issue: one block per delivery (state summary, next stage, session claim)
+#   issue N : that delivery in detail (summary, next, claim, metrics, last events)
+set -euo pipefail
+. "$(cd "$(dirname "$0")/../lib" && pwd -P)/common.sh"
+REPO="$(fx_repo_root)"; cd "$REPO"
+STATE="$FACTORY_DIR/bin/state"
+
+issue=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -i) issue="${2:-}"; shift 2 ;;
+    -h|--help) sed -n '2,5p' "$0"; exit 0 ;;
+    *) issue="$1"; shift ;;
+  esac
+done
+case "$issue" in *[!0-9]*) fx_die "usage: status [[-i] <issue>] (issue must be numeric)" "$FX_E_USAGE" ;; esac
+
+claim() { # issue -> "claimed by X (Ns ago)" | "unclaimed"
+  local lf="$REPO/.factory/locks/$1.json" now hb
+  [ -f "$lf" ] || { echo "unclaimed"; return; }
+  now="$(fx_now_epoch)"; hb="$("$JQ" -r .heartbeat "$lf")"
+  echo "claimed by $("$JQ" -r .owner "$lf") ($((now - hb))s ago, ttl $(fx_policy .session_lock_ttl_seconds)s)"
+}
+
+block() { # issue
+  "$STATE" -i "$1" show
+  echo "  next: $("$STATE" -i "$1" next --all | tr '\n' ' ')"
+  echo "  session: $(claim "$1")"
+}
+
+echo "branch: $(git symbolic-ref --short -q HEAD || echo detached)  stack: $(fx_stack .stack)"
+[ -f "$REPO/.factory/current" ] && echo "active: $(cat "$REPO/.factory/current")"
+
+if [ -n "$issue" ]; then
+  d="$(fx_find_delivery_dir "$issue")" || { echo "no delivery for issue #$issue (start one with /deliver-issue $issue)"; exit 0; }
+  block "$issue"
+  echo; "$FACTORY_DIR/bin/metrics" -i "$issue" --format text 2>/dev/null || true
+  echo; echo "last events:"
+  tail -n 10 "$d/events.jsonl" 2>/dev/null \
+    | "$JQ" -rR 'fromjson? | "  \(.ts) \(.type) \([to_entries[] | select(.key | IN("ts","issue","type") | not) | "\(.key)=\(.value)"] | join(" "))"' || true
+  exit 0
+fi
+
+found=0
+for f in "$(fx_delivery_root)"/*/state.json; do
+  [ -f "$f" ] || continue
+  found=1; echo; block "$("$JQ" -r .issue "$f")"
+done
+[ "$found" = 1 ] || echo "no deliveries yet (start one with /deliver-issue <n>)"
