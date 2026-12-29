@@ -1,0 +1,128 @@
+{
+  "schema": 1,
+  "issue": 4,
+  "slug": "first-vertical-slice",
+  "branch": "feat/4-first-vertical-slice",
+  "stack": "ios-swift",
+  "status": "in_progress",
+  "created_at": "2026-12-29T12:11:54Z",
+  "updated_at": "2026-12-29T12:11:54Z",
+  "stage_order": [
+    "analysis",
+    "architecture",
+    "ux",
+    "implementation",
+    "qa",
+    "review",
+    "pr",
+    "ci"
+  ],
+  "stages": {
+    "analysis": {
+      "status": "pending",
+      "attempt": 0,
+      "started_at": null,
+      "finished_at": null,
+      "artifact": null,
+      "artifact_sha256": null,
+      "inputs_fingerprint": null
+    },
+    "architecture": {
+      "status": "pending",
+      "attempt": 0,
+      "started_at": null,
+      "finished_at": null,
+      "artifact": null,
+      "artifact_sha256": null,
+      "inputs_fingerprint": null
+    },
+    "ux": {
+      "status": "pending",
+      "attempt": 0,
+      "started_at": null,
+      "finished_at": null,
+      "artifact": null,
+      "artifact_sha256": null,
+      "inputs_fingerprint": null
+    },
+    "implementation": {
+      "status": "pending",
+      "attempt": 0,
+      "started_at": null,
+      "finished_at": null,
+      "artifact": null,
+      "artifact_sha256": null,
+      "inputs_fingerprint": null
+    },
+    "qa": {
+      "status": "pending",
+      "attempt": 0,
+      "started_at": null,
+      "finished_at": null,
+      "artifact": null,
+      "artifact_sha256": null,
+      "inputs_fingerprint": null
+    },
+    "review": {
+      "status": "pending",
+      "attempt": 0,
+      "started_at": null,
+      "finished_at": null,
+      "artifact": null,
+      "artifact_sha256": null,
+      "inputs_fingerprint": null
+    },
+    "pr": {
+      "status": "pending",
+      "attempt": 0,
+      "started_at": null,
+      "finished_at": null,
+      "artifact": null,
+      "artifact_sha256": null,
+      "inputs_fingerprint": null
+    },
+    "ci": {
+      "status": "pending",
+      "attempt": 0,
+      "started_at": null,
+      "finished_at": null,
+      "artifact": null,
+      "artifact_sha256": null,
+      "inputs_fingerprint": null
+    }
+  },
+  "budgets": {
+    "impl_gate_runs": {
+      "used": 0,
+      "max": 5
+    },
+    "developer_invocations": {
+      "used": 0,
+      "max": 8
+    },
+    "qa_rounds": {
+      "used": 0,
+      "max": 2
+    },
+    "review_rounds": {
+      "used": 0,
+      "max": 3
+    },
+    "ci_fixes": {
+      "used": 0,
+      "max": 3
+    },
+    "ci_flaky_reruns": {
+      "used": 0,
+      "max": 1
+    },
+    "challenge_bounces": {
+      "used": 0,
+      "max": 1
+    }
+  },
+  "awaiting": null,
+  "escalation": null,
+  "flags": [],
+  "human_interventions": 0
+}
