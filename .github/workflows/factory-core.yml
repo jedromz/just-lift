@@ -14,12 +14,12 @@ concurrency:
 
 jobs:
   test:
-    name: factory-core (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    # Ubuntu only: the factory core is portable shell, and macOS runners are
+    # reserved for iOS build/test/simulator jobs (Phase 5). macOS compatibility
+    # (bash 3.2, BSD userland) is covered by running factory/tests/run.sh locally.
+    # The job name is the required status check; keep it unchanged.
+    name: factory-core (ubuntu-latest)
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1

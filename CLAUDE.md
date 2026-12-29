@@ -81,4 +81,6 @@ factory/bin/metrics -i <n> --format markdown # PR metrics table
 - Branches: `feat/<issue>-<slug>`, `fix/…`, `chore/…`, `docs/…`, `factory/…`.
 - Commits: imperative subject. Factory checkpoints use `factory(#<issue>): …`.
 - PRs: squash-merged by the human. Use `.github/pull_request_template.md`.
-- Shell in `factory/` must run on bash 3.2 (macOS) and GNU/Linux (CI). Use `/usr/bin/jq` locally; the Anaconda `jq` 1.6 on PATH is not used.
+- Shell in `factory/` must run on bash 3.2 (macOS) and GNU/Linux (CI). CI runs the
+  factory core on Ubuntu only (macOS runners are reserved for iOS jobs), so run
+  `factory/tests/run.sh` locally on macOS before committing factory changes. Use `/usr/bin/jq` locally; the Anaconda `jq` 1.6 on PATH is not used.

@@ -34,8 +34,17 @@ gh pr create --base main --head factory/phase-1-core --fill
 gh api -X POST repos/jedromz/just-lift/rulesets --input .github/rulesets/main.json
 ```
 
+To update the existing ruleset after `main.json` changes (ruleset id `30786123`):
+
+```sh
+gh api -X PUT repos/jedromz/just-lift/rulesets/30786123 --input .github/rulesets/main.json
+```
+
 It requires a PR (0 approvals, so you can merge your own PRs), the
-`factory-core` checks, squash merges only, and blocks force pushes and deletion.
+`factory-core (ubuntu-latest)` check, squash merges only, and blocks force pushes and deletion.
+Factory CI runs on Ubuntu only. macOS runners are reserved for the iOS build,
+unit-test and simulator jobs (Phase 5); macOS compatibility of the factory shell
+(bash 3.2, BSD userland) is checked by running `factory/tests/run.sh` locally.
 Required-check names must match the workflow job names; adjust after the first
 CI run if GitHub shows different names. Run `factory/bin/sync-labels` (after
 step 4) to create the factory labels.
