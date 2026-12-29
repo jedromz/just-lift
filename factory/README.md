@@ -13,7 +13,8 @@ limited to what `docs/enforcement-matrix.md` lists as verified.
 | Path | Purpose |
 |---|---|
 | `policy.json` | stages + dependencies, retry budgets, human checkpoints, role write paths, protected paths, GitHub allowlist |
-| `stack.json` | the stack profile: gate commands, source/test paths, fingerprint paths, per-role skills |
+| `stack.json` | the active stack profile (`ios-swift`): gate commands, source/test paths, fingerprint paths, per-role skills |
+| `stacks/docs-only.json` | profile without app code; the core tests run against it |
 | `bin/state` | the only writer of `docs/delivery/*/state.json` |
 | `bin/event` | appends a schema-restricted event to `events.jsonl` |
 | `bin/metrics` | aggregates events (text / json / markdown) |
