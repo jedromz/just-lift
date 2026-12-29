@@ -6,7 +6,7 @@
   "stack": "ios-swift",
   "status": "in_progress",
   "created_at": "2026-12-29T12:11:54Z",
-  "updated_at": "2026-12-29T12:12:38Z",
+  "updated_at": "2026-12-29T12:14:02Z",
   "stage_order": [
     "analysis",
     "architecture",
@@ -37,13 +37,13 @@
       "inputs_fingerprint": null
     },
     "ux": {
-      "status": "running",
+      "status": "done",
       "attempt": 1,
       "started_at": "2026-12-29T12:12:38Z",
-      "finished_at": null,
+      "finished_at": "2026-12-29T12:14:02Z",
       "artifact": "02-ux.md",
-      "artifact_sha256": null,
-      "inputs_fingerprint": null
+      "artifact_sha256": "e59b3cdcffba1560565010cd70f425a140624b5a8b184991a9a8e6ea3d020cde",
+      "inputs_fingerprint": "6cc4b09f3ee6781d0c5344a5d80fe9c02c93d05b0454003c977e0fd09d9c4ab7"
     },
     "implementation": {
       "status": "pending",
