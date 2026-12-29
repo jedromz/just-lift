@@ -96,24 +96,40 @@ fx_atomic_write() { # target [--json]
 # --- short-lived mutation lock ------------------------------------------------
 # mkdir is atomic. The lock dir records the holder pid; a lock whose pid is dead
 # is stale (holder crashed) and is reclaimed.
+#
+# Reclaiming is check-then-act, so it must not race: between reading the holder
+# pid and removing the dir, the holder may release and a NEW process may take
+# the lock; removing the dir then would let two processes in at once (lost
+# update, seen on Linux CI). Only reclaimers ever remove someone else's lock, so
+# reclaimers are serialised by a guard dir, and under the guard the lock is
+# removed only if it still names the holder that was seen to be stale.
+fx_lock_reclaim() { # lockdir expected-holder ("" = pid never written)
+  local lock="$1" expected="$2" guard="$1.reclaim" now
+  mkdir "$guard" 2>/dev/null || return 1    # another reclaimer is at work
+  now="$(cat "$lock/pid" 2>/dev/null || true)"
+  if [ -d "$lock" ] && [ "$now" = "$expected" ]; then
+    rm -rf "$lock"
+    printf 'factory: reclaimed stale lock (holder pid: %s)\n' "${expected:-none}" >&2
+  fi
+  rmdir "$guard" 2>/dev/null || true
+}
+
 fx_lock_acquire() { # lockdir
   local lock="$1" i=0 holder
   while ! mkdir "$lock" 2>/dev/null; do
     holder="$(cat "$lock/pid" 2>/dev/null || true)"
+    fx_pausepoint lock-holder-read
     if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
-      rm -rf "$lock"
-      printf 'factory: reclaimed stale lock from dead pid %s\n' "$holder" >&2
-      continue
+      fx_lock_reclaim "$lock" "$holder" && continue
+      # guard busy (another reclaimer): fall through and count the retry
     fi
-    if [ -z "$holder" ] && [ -d "$lock" ]; then
-      # pid file not yet written, or holder crashed between mkdir and write.
-      # Give it a moment; after the wait treat it as stale.
-      :
-    fi
+    # Empty holder: pid file not yet written (or holder crashed between mkdir
+    # and write). Wait; only after the full wait treat it as stale.
     i=$((i + 1))
     if [ "$i" -ge "${FACTORY_LOCK_RETRIES:-50}" ]; then
-      if [ -z "$holder" ]; then rm -rf "$lock"; continue; fi
-      fx_die "lock busy: $lock (pid $holder)" "$FX_E_LOCKED"
+      if [ -z "$holder" ] && fx_lock_reclaim "$lock" ""; then i=0; continue; fi
+      [ ! -d "$lock.reclaim" ] || fx_die "lock busy: $lock (pid ${holder:-unknown}); a reclaim guard $lock.reclaim is left over from a crashed process: remove it if no factory process is running" "$FX_E_LOCKED"
+      fx_die "lock busy: $lock (pid ${holder:-unknown})" "$FX_E_LOCKED"
     fi
     sleep 0.1
   done
@@ -123,7 +139,11 @@ fx_lock_acquire() { # lockdir
 }
 
 fx_lock_release() {
-  if [ -n "${FX_HELD_LOCK:-}" ]; then rm -rf "$FX_HELD_LOCK"; FX_HELD_LOCK=""; fi
+  # Remove the lock only while it is still ours.
+  if [ -n "${FX_HELD_LOCK:-}" ]; then
+    [ "$(cat "$FX_HELD_LOCK/pid" 2>/dev/null || true)" != "$$" ] || rm -rf "$FX_HELD_LOCK"
+    FX_HELD_LOCK=""
+  fi
 }
 
 # --- redaction ----------------------------------------------------------------
@@ -147,4 +167,15 @@ fx_contains_secret() {
 # traps run, exactly like a real crash).
 fx_crashpoint() {
   if [ "${FACTORY_TEST_CRASH_AT:-}" = "$1" ]; then kill -9 $$; fi
+}
+
+# FACTORY_TEST_PAUSE_AT=<point>:<file> blocks at that point until <file> exists,
+# after creating <file>.reached (lets tests force exact race interleavings).
+fx_pausepoint() {
+  case "${FACTORY_TEST_PAUSE_AT:-}" in
+    "$1":?*)
+      local f="${FACTORY_TEST_PAUSE_AT#*:}"
+      : > "$f.reached"
+      while [ ! -e "$f" ]; do sleep 0.05; done ;;
+  esac
 }
