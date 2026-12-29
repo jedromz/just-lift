@@ -1,19 +1,19 @@
 {
-  "stack": "docs-only",
-  "description": "Placeholder stack profile for Phases 1-4 (no app code yet). Replaced by the ios-swift profile in Phase 5.",
+  "stack": "ios-swift",
+  "description": "Native iOS app: thin Xcode app target (App/, JustLift.xcodeproj) + local Swift package Packages/JustLiftKit.",
   "gates": {
     "bootstrap": null,
-    "fast": "factory/bin/gate-docs",
+    "fast": "scripts/gate-fast.sh",
     "ui": null
   },
   "gate_output": "factory-gate-v1",
-  "has_ui": false,
-  "source_paths": ["docs/product/*"],
-  "test_paths": [],
-  "module_manifests": [],
+  "has_ui": true,
+  "source_paths": ["App/*", "JustLift.xcodeproj/*", "Packages/JustLiftKit/Package.swift", "Packages/JustLiftKit/Sources/*"],
+  "test_paths": ["Packages/JustLiftKit/Tests/*"],
+  "module_manifests": ["Packages/JustLiftKit/Package.swift"],
   "design_system_paths": [],
   "build_config_paths": [],
-  "dependency_manifests": [],
-  "fingerprint_paths": ["docs/product", "docs/adr", "docs/architecture.md"],
+  "dependency_manifests": ["Packages/JustLiftKit/Package.swift", "Packages/JustLiftKit/Package.resolved", "JustLift.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"],
+  "fingerprint_paths": ["App", "JustLift.xcodeproj", "Packages", "docs/product", "docs/adr", "docs/architecture.md"],
   "skills": {}
 }

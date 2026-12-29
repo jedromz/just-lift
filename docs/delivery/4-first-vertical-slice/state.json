@@ -1,0 +1,134 @@
+{
+  "schema": 1,
+  "issue": 4,
+  "slug": "first-vertical-slice",
+  "branch": "feat/4-first-vertical-slice",
+  "stack": "ios-swift",
+  "status": "in_progress",
+  "created_at": "2026-12-29T12:11:54Z",
+  "updated_at": "2026-12-29T12:45:17Z",
+  "stage_order": [
+    "analysis",
+    "architecture",
+    "ux",
+    "implementation",
+    "qa",
+    "review",
+    "pr",
+    "ci"
+  ],
+  "stages": {
+    "analysis": {
+      "status": "done",
+      "attempt": 1,
+      "started_at": "2026-12-29T12:11:59Z",
+      "finished_at": "2026-12-29T12:12:34Z",
+      "artifact": "01-requirements.md",
+      "artifact_sha256": "9c2658f77f6b533c1155cc0e57fab318175a91749e570f6975ff79d6960845b8",
+      "inputs_fingerprint": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "architecture": {
+      "status": "done",
+      "attempt": 1,
+      "started_at": "2026-12-29T12:12:38Z",
+      "finished_at": "2026-12-29T12:15:54Z",
+      "artifact": "02-architecture.md",
+      "artifact_sha256": "cbcf360d6165b8fea0c99a28b86a7358d79853356d4fc0db3fe01f573424f57a",
+      "inputs_fingerprint": "6cc4b09f3ee6781d0c5344a5d80fe9c02c93d05b0454003c977e0fd09d9c4ab7"
+    },
+    "ux": {
+      "status": "done",
+      "attempt": 1,
+      "started_at": "2026-12-29T12:12:38Z",
+      "finished_at": "2026-12-29T12:14:02Z",
+      "artifact": "02-ux.md",
+      "artifact_sha256": "e59b3cdcffba1560565010cd70f425a140624b5a8b184991a9a8e6ea3d020cde",
+      "inputs_fingerprint": "6cc4b09f3ee6781d0c5344a5d80fe9c02c93d05b0454003c977e0fd09d9c4ab7"
+    },
+    "implementation": {
+      "status": "done",
+      "attempt": 1,
+      "started_at": "2026-12-29T12:16:11Z",
+      "finished_at": "2026-12-29T12:31:56Z",
+      "artifact": "03-implementation.md",
+      "artifact_sha256": "3d5e7b8a74f055e30d76a65c117772b5bfb4f7fef14373045111eac636c5bb89",
+      "inputs_fingerprint": "0a1e8b22c7f4ee1b359f764e59b8f321f2d5c6aa00e19b7cf143787b1c2b0dd6"
+    },
+    "qa": {
+      "status": "done",
+      "attempt": 1,
+      "started_at": "2026-12-29T12:31:59Z",
+      "finished_at": "2026-12-29T12:39:22Z",
+      "artifact": "04-qa-r1.md",
+      "artifact_sha256": "c518efcd5d00733501bbcc8b9d18cb6c99a2a562f3013a568ac26bafc4bb0832",
+      "inputs_fingerprint": "2fc4057e7a5be8cc885ada28a2813c4d78966cdb2d349f6e4eeae5b96b097324"
+    },
+    "review": {
+      "status": "done",
+      "attempt": 1,
+      "started_at": "2026-12-29T12:39:25Z",
+      "finished_at": "2026-12-29T12:45:14Z",
+      "artifact": "05-review-r1.md",
+      "artifact_sha256": "0693095a03c703d2ecd13f0308451c5134da391183b38799eca00650e71166c3",
+      "inputs_fingerprint": "ef668cd88ce816ddf794b00ea0e12321643acb09286f26088b2fa095cb782715"
+    },
+    "pr": {
+      "status": "pending",
+      "attempt": 0,
+      "started_at": null,
+      "finished_at": null,
+      "artifact": null,
+      "artifact_sha256": null,
+      "inputs_fingerprint": null
+    },
+    "ci": {
+      "status": "pending",
+      "attempt": 0,
+      "started_at": null,
+      "finished_at": null,
+      "artifact": null,
+      "artifact_sha256": null,
+      "inputs_fingerprint": null
+    }
+  },
+  "budgets": {
+    "impl_gate_runs": {
+      "used": 0,
+      "max": 5
+    },
+    "developer_invocations": {
+      "used": 1,
+      "max": 8
+    },
+    "qa_rounds": {
+      "used": 0,
+      "max": 2
+    },
+    "review_rounds": {
+      "used": 0,
+      "max": 3
+    },
+    "ci_fixes": {
+      "used": 0,
+      "max": 3
+    },
+    "ci_flaky_reruns": {
+      "used": 0,
+      "max": 1
+    },
+    "challenge_bounces": {
+      "used": 0,
+      "max": 1
+    }
+  },
+  "awaiting": null,
+  "escalation": null,
+  "flags": [
+    {
+      "checkpoint": "H3",
+      "reason": "protected paths: factory/, scripts/, CLAUDE.md (ios-swift stack profile and gate)",
+      "since": "2026-12-29T12:45:17Z"
+    }
+  ],
+  "human_interventions": 1
+}

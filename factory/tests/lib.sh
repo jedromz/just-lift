@@ -31,6 +31,7 @@ mk_fixture() {
   case "$d" in "$FX_SRC_ROOT"|"$FX_SRC_ROOT"/*) fail "fixture inside source repo; refusing" ;; esac
   mkdir -p "$d/.claude"
   cp -R "$FX_SRC_ROOT/factory" "$d/factory"
+  cp "$FX_SRC_ROOT/factory/stacks/docs-only.json" "$d/factory/stack.json"   # core tests are stack-independent
   cp -R "$FX_SRC_ROOT/.claude/hooks" "$d/.claude/hooks"
   rm -rf "$d/factory/tests"
   (

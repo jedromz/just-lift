@@ -7,9 +7,10 @@ human (Product Owner / Tech Lead) approves only business requirements,
 high-impact architecture, security-sensitive changes, new dependencies and
 the final merge.
 
-Status: **Phase 2, factory core + agents and workflow skills.** There is no app
-code yet, and the active stack profile is `docs-only`. Don't start app work
-outside the factory workflow.
+Status: factory core + agents and workflow skills; the app is being built. The
+active stack profile is `ios-swift` (`factory/stack.json`, fast gate
+`scripts/gate-fast.sh`); the factory core tests pin `factory/stacks/docs-only.json`.
+Don't start app work outside the factory workflow.
 
 ## Workflow
 - `/new-issue <need>` drafts an issue (label `factory:proposed`); the PO accepts it with `factory:ready` (H1).
@@ -71,7 +72,8 @@ error. H3 and H4 are merge flags, not stops.
 ## Commands
 ```sh
 factory/tests/run.sh                         # factory core tests (must stay green)
-factory/bin/gate-docs                        # fast gate of the docs-only stack
+scripts/gate-fast.sh                         # fast gate of the ios-swift stack (swift test + app build)
+factory/bin/gate-docs                        # docs gate (secrets, CRLF, front matter)
 factory/bin/state -i <n> show | next         # issue state
 factory/bin/status [<n>]                     # read-only overview (used by /factory-status)
 factory/bin/metrics -i <n> --format markdown # PR metrics table
